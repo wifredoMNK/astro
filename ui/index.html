@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Astro</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<aside id="columna">
+  <div class="nav">
+    <button id="atras" title="Paso anterior (flecha arriba)">‹ Atrás</button>
+    <button id="siguiente" class="principal" title="Aplica este paso y pasa al siguiente (flecha abajo)">Siguiente ›</button>
+  </div>
+  <div id="objeto" class="objeto"></div>
+  <ol id="pasos"></ol>
+  <div class="reinicio"><button id="reiniciar" title="Olvida la imagen y los pasos hechos para empezar con otra">Empezar de nuevo</button></div>
+</aside>
+
+<main id="visor">
+  <img id="foto" alt="">
+  <div id="vacio" class="vacio">
+    <img src="icono.png" alt="">
+    <p>Elige la carpeta con las imágenes de un objeto<br>(las imágenes sueltas, sin apilar) y pulsa <b>Apilar</b>.</p>
+  </div>
+  <div class="herr">
+    <button id="comparar" title="Mantén pulsado para ver la imagen un paso atrás">Antes</button>
+    <button id="original" title="Mantén pulsado para ver la imagen recién apilada">Original</button>
+    <span id="pista">Doble clic: ver a tamaño real</span>
+  </div>
+  <div id="espera" class="espera" hidden>
+    <img src="icono.png" alt="" class="latido">
+    <div id="fase">Trabajando…</div>
+    <div class="barra"><div id="barra"></div></div>
+    <div id="cuenta"></div>
+    <button id="parar">Parar</button>
+  </div>
+  <div id="aviso" class="aviso" hidden></div>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

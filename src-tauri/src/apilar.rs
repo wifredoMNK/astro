@@ -1,0 +1,578 @@
+//! Apilado de las imágenes sueltas de una o varias carpetas (sesiones de noches distintas)
+//! o de cualquier cámara de color con FIT. Cada carpeta se calibra con su propio dark.
+//!
+//! 1. Calibrar con el master dark   2. Medir cada foto (estrellas, nitidez, cielo, ruido)
+//! 3. Descartar las malas           4. Alinear con la de referencia
+//! 5. Sumar con pesos y rechazo sigma (aviones, satélites, rayos y píxeles calientes no votan)
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::alinear::{deformar, emparejar, Trans};
+use crate::calibrar::{patron, restar_dark, revelar, superpixel};
+use crate::estrellas::{detectar, Medida};
+use crate::fits;
+use crate::imagen::{mediana, percentil, Imagen};
+
+#[derive(Clone, Serialize)]
+pub struct Progreso {
+    pub fase: String,
+    pub hecho: usize,
+    pub total: usize,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct Opciones {
+    /// Una carpeta por sesión (noches distintas del mismo objeto).
+    pub carpetas: Vec<String>,
+    /// Carpeta aparte con el dark (opcional): un master dark o varias imágenes de dark sueltas.
+    #[serde(default)]
+    pub darks: Option<String>,
+    /// "permisiva", "normal" o "estricta"
+    pub exigencia: String,
+    pub kappa: f32,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Foto {
+    pub nombre: String,
+    pub ruta: PathBuf,
+    /// carpeta (sesión) de la que viene
+    pub sesion: usize,
+    /// lo que se multiplica para igualarla a la exposición de la primera sesión
+    pub escala: f32,
+    pub medida: Medida,
+    pub temp: f32,
+    pub fecha: String,
+    pub valida: bool,
+    pub motivo: String,
+    pub peso: f32,
+    pub trans: Option<Trans>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct Informe {
+    pub objeto: String,
+    pub total: usize,
+    pub usadas: usize,
+    pub referencia: String,
+    pub exposicion: f32,
+    pub minutos: f32,
+    pub dark: String,
+    pub fwhm: f32,
+    pub rechazados_pct: f32,
+    pub segundos: f32,
+    pub descartadas: Vec<(String, String)>,
+    pub fichero: String,
+    pub sesiones: usize,
+}
+
+pub struct Resultado {
+    pub imagen: Imagen,
+    pub cobertura: Vec<f32>,
+    pub informe: Informe,
+}
+
+fn es_fit(p: &Path) -> bool {
+    p.extension().map(|e| {
+        let e = e.to_string_lossy().to_lowercase();
+        e == "fit" || e == "fits" || e == "fts"
+    }) == Some(true)
+}
+
+/// Fotos sueltas y master dark de una carpeta.
+pub fn listar(carpeta: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String> {
+    let mut luces = Vec::new();
+    let mut darks = Vec::new();
+    let leer = std::fs::read_dir(carpeta).map_err(|e| format!("{}: {e}", carpeta.display()))?;
+    for e in leer.flatten() {
+        let p = e.path();
+        if !es_fit(&p) {
+            continue;
+        }
+        let nombre = p.file_name().unwrap().to_string_lossy().to_lowercase();
+        if nombre.starts_with("masterdark") {
+            darks.push(p);
+            continue;
+        }
+        if nombre.starts_with("stacked") || nombre.contains("wizardstack") || nombre.starts_with("apilado") {
+            continue;
+        }
+        if let Ok((cab, _, _)) = fits::leer_cabecera(&p) {
+            let ejes = cab.get("NAXIS").map(|s| s.as_str()) == Some("2");
+            let tipo = cab.get("IMAGETYP").map(|s| s.to_lowercase()).unwrap_or_else(|| "light".into());
+            if ejes && tipo.contains("light") {
+                luces.push(p);
+            } else if ejes && tipo.contains("dark") {
+                darks.push(p);
+            }
+        }
+    }
+    luces.sort();
+    darks.sort();
+    Ok((luces, darks))
+}
+
+/// Imágenes de dark de una carpeta (todas las FIT de una sola capa, se llamen como se llamen).
+pub fn listar_darks(carpeta: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut v = Vec::new();
+    let leer = std::fs::read_dir(carpeta).map_err(|e| format!("{}: {e}", carpeta.display()))?;
+    for e in leer.flatten() {
+        let p = e.path();
+        if !es_fit(&p) {
+            continue;
+        }
+        if let Ok((cab, _, _)) = fits::leer_cabecera(&p) {
+            let tipo = cab.get("IMAGETYP").map(|s| s.to_lowercase()).unwrap_or_default();
+            let nombre = p.file_name().unwrap().to_string_lossy().to_lowercase();
+            if cab.get("NAXIS").map(|s| s.as_str()) == Some("2") && (tipo.contains("dark") || nombre.contains("dark") || tipo.is_empty()) {
+                v.push(p);
+            }
+        }
+    }
+    v.sort();
+    Ok(v)
+}
+
+fn ancho_de(p: &Path) -> Option<usize> {
+    fits::leer_cabecera(p).ok().and_then(|(c, _, _)| c.get("NAXIS1").and_then(|v| v.parse().ok()))
+}
+
+/// Junta varias imágenes de dark en una: media quitando en cada punto lo que se aparta más de 3 sigmas
+/// (rayos cósmicos). Dos pasadas leyendo de disco para no llenar la memoria.
+fn juntar_darks(lista: &[PathBuf], avisar: &(dyn Fn(Progreso) + Sync), parar: &AtomicBool) -> Result<Vec<f32>, String> {
+    let n = lista.len();
+    let total = 2 * n;
+    let fase = "Juntando las imágenes de dark".to_string();
+    let mut suma: Vec<f64> = Vec::new();
+    let mut sum2: Vec<f64> = Vec::new();
+    for (i, d) in lista.iter().enumerate() {
+        if parar.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("Parado.".into());
+        }
+        let f = fits::leer(d)?;
+        if suma.is_empty() {
+            suma = vec![0.0; f.datos.len()];
+            sum2 = vec![0.0; f.datos.len()];
+        }
+        if f.datos.len() != suma.len() {
+            return Err(format!("{} no tiene el mismo tamaño que los demás darks.", d.display()));
+        }
+        for (k, &v) in f.datos.iter().enumerate() {
+            suma[k] += v as f64;
+            sum2[k] += (v as f64) * (v as f64);
+        }
+        avisar(Progreso { fase: fase.clone(), hecho: i + 1, total });
+    }
+    let nf = n as f64;
+    let media: Vec<f32> = suma.iter().map(|s| (s / nf) as f32).collect();
+    let lim: Vec<f32> = suma.iter().zip(&sum2).map(|(s, q)| {
+        let m = s / nf;
+        (3.0 * ((q / nf - m * m).max(0.0)).sqrt()).max(1.0) as f32
+    }).collect();
+    drop(sum2);
+    let mut cuenta = vec![0u16; media.len()];
+    for v in suma.iter_mut() { *v = 0.0; }
+    for (i, d) in lista.iter().enumerate() {
+        if parar.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("Parado.".into());
+        }
+        let f = fits::leer(d)?;
+        for (k, &v) in f.datos.iter().enumerate() {
+            if (v - media[k]).abs() <= lim[k] {
+                suma[k] += v as f64;
+                cuenta[k] += 1;
+            }
+        }
+        avisar(Progreso { fase: fase.clone(), hecho: n + i + 1, total });
+    }
+    Ok(suma.iter().zip(&cuenta).zip(&media).map(|((s, &c), &m)| if c > 0 { (s / c as f64) as f32 } else { m }).collect())
+}
+
+/// El dark de una sesión: varias imágenes sueltas se juntan; si hay master dark, el de temperatura más parecida.
+fn elegir_dark(darks: Vec<PathBuf>, w: usize, temp0: f64, avisar: &(dyn Fn(Progreso) + Sync), parar: &AtomicBool) -> Result<(Option<Vec<f32>>, String), String> {
+    let (masters, sueltos): (Vec<PathBuf>, Vec<PathBuf>) = darks.into_iter().partition(|d| {
+        d.file_name().unwrap().to_string_lossy().to_lowercase().starts_with("masterdark")
+    });
+    let mut dark: Option<Vec<f32>> = None;
+    let mut nombre_dark = String::from("ninguno (se resta el nivel base)");
+    if masters.is_empty() && sueltos.len() >= 2 {
+        let usar: Vec<PathBuf> = sueltos.iter().filter(|d| ancho_de(d) == Some(w)).cloned().collect();
+        if usar.len() >= 2 {
+            dark = Some(juntar_darks(&usar, avisar, parar)?);
+            nombre_dark = format!("{} imágenes de dark juntadas", usar.len());
+        }
+    }
+    let masters = if masters.is_empty() && dark.is_none() { sueltos } else { masters };
+    let mut mejor = f64::INFINITY;
+    for d in &masters {
+        if let Ok((cab, _, _)) = fits::leer_cabecera(d) {
+            let t = cab.get("CCD-TEMP").and_then(|v| v.parse::<f64>().ok()).unwrap_or(temp0);
+            let mismo = cab.get("NAXIS1").and_then(|v| v.parse::<usize>().ok()) == Some(w);
+            if mismo && (t - temp0).abs() < mejor {
+                mejor = (t - temp0).abs();
+                if let Ok(f) = fits::leer(d) {
+                    dark = Some(f.datos);
+                    nombre_dark = d.file_name().unwrap().to_string_lossy().to_string();
+                }
+            }
+        }
+    }
+    Ok((dark, nombre_dark))
+}
+
+struct Sesion {
+    luces: Vec<PathBuf>,
+    dark: Option<Vec<f32>>,
+    base: f32,
+    escala: f32,
+    exposicion: f32,
+}
+
+pub fn apilar(op: &Opciones, avisar: &(dyn Fn(Progreso) + Sync), parar: &AtomicBool) -> Result<Resultado, String> {
+    let t0 = Instant::now();
+    let carpetas: Vec<PathBuf> = op.carpetas.iter().map(|c| c.trim()).filter(|c| !c.is_empty()).map(PathBuf::from).collect();
+    if carpetas.is_empty() {
+        return Err("Elige al menos una carpeta de imágenes sueltas.".into());
+    }
+    let mut listas = Vec::new();
+    for c in &carpetas {
+        let (luces, darks) = listar(c)?;
+        if luces.is_empty() {
+            return Err(format!("En la carpeta {} no hay imágenes sueltas (FIT).", c.display()));
+        }
+        listas.push((luces, darks));
+    }
+    if listas.iter().map(|l| l.0.len()).sum::<usize>() < 2 {
+        return Err("Hacen falta al menos dos imágenes sueltas (FIT) para apilar.".into());
+    }
+    let primera = fits::leer(&listas[0].0[0])?;
+    let (w, h) = (primera.ancho(), primera.alto());
+    let pat = patron(&primera.txt("BAYERPAT").unwrap_or_else(|| "GRBG".into()));
+    let objeto = primera.txt("OBJECT").unwrap_or_default();
+    let exposicion = primera.num("EXPTIME").or(primera.num("EXPOSURE")).unwrap_or(0.0) as f32;
+    drop(primera);
+
+    // el dark de cada sesión (si hay carpeta de dark, manda ella para todas)
+    let carpeta_dark = op.darks.as_ref().map(|d| d.trim()).filter(|d| !d.is_empty()).map(PathBuf::from);
+    let darks_comunes = match &carpeta_dark {
+        Some(c) => Some(listar_darks(c)?),
+        None => None,
+    };
+    let mut sesiones: Vec<Sesion> = Vec::new();
+    let mut nombres_dark: Vec<String> = Vec::new();
+    for (i, (luces, darks)) in listas.into_iter().enumerate() {
+        let f = fits::leer_cabecera(&luces[0])?.0;
+        let dim = |k: &str| f.get(k).and_then(|v| v.parse::<usize>().ok());
+        if dim("NAXIS1") != Some(w) || dim("NAXIS2") != Some(h) {
+            return Err(format!("Las imágenes de {} son de otro tamaño que las de la primera carpeta.", carpetas[i].display()));
+        }
+        let num = |k: &str| f.get(k).and_then(|v| v.parse::<f64>().ok());
+        let temp = num("CCD-TEMP").unwrap_or(0.0);
+        let exp = num("EXPTIME").or(num("EXPOSURE")).unwrap_or(exposicion as f64) as f32;
+        let (dark, nombre) = elegir_dark(darks_comunes.clone().unwrap_or(darks), w, temp, avisar, parar)?;
+        nombres_dark.push(nombre);
+        sesiones.push(Sesion {
+            luces,
+            dark,
+            base: num("BIAS").unwrap_or(0.0) as f32,
+            escala: if exp > 0.0 && exposicion > 0.0 { exposicion / exp } else { 1.0 },
+            exposicion: exp,
+        });
+    }
+    nombres_dark.dedup();
+    let nombre_dark = nombres_dark.join(" · ");
+    let calibrar = |datos: &mut [f32], s: &Sesion| {
+        restar_dark(datos, s.dark.as_deref(), s.base);
+        if s.escala != 1.0 {
+            datos.iter_mut().for_each(|v| *v *= s.escala);
+        }
+    };
+    let luces: Vec<(usize, PathBuf)> = sesiones.iter().enumerate().flat_map(|(i, s)| s.luces.iter().map(move |p| (i, p.clone()))).collect();
+
+    // 1) medir cada foto (6 a la vez para no llenar la memoria)
+    let total = luces.len();
+    let hechas = std::sync::atomic::AtomicUsize::new(0);
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(6).build().map_err(|e| e.to_string())?;
+    let medidas: Vec<Result<Foto, String>> = pool.install(|| {
+        luces
+            .par_iter()
+            .map(|(si, p)| {
+                if parar.load(Ordering::Relaxed) {
+                    return Err("parado".into());
+                }
+                let mut f = fits::leer(p)?;
+                calibrar(&mut f.datos, &sesiones[*si]);
+                let (lum, w2, h2) = superpixel(&f.datos, w, h);
+                let medida = detectar(&lum, w2, h2, 2.0, 300, 4.0 * 60000.0);
+                let n = hechas.fetch_add(1, Ordering::Relaxed) + 1;
+                if n % 5 == 0 || n == total {
+                    avisar(Progreso { fase: "Midiendo las imágenes".into(), hecho: n, total });
+                }
+                Ok(Foto {
+                    nombre: p.file_name().unwrap().to_string_lossy().to_string(),
+                    ruta: p.clone(),
+                    sesion: *si,
+                    escala: sesiones[*si].escala,
+                    medida,
+                    temp: f.num("CCD-TEMP").unwrap_or(0.0) as f32,
+                    fecha: f.txt("DATE-OBS").unwrap_or_default(),
+                    valida: true,
+                    motivo: String::new(),
+                    peso: 0.0,
+                    trans: None,
+                })
+            })
+            .collect()
+    });
+    if parar.load(Ordering::Relaxed) {
+        return Err("Apilado parado.".into());
+    }
+    let mut fotos: Vec<Foto> = medidas.into_iter().collect::<Result<_, _>>()?;
+
+    // 2) calificar
+    let (fmin, kf, kc) = match op.exigencia.as_str() {
+        "permisiva" => (0.3, 6.0, 6.0),
+        "estricta" => (0.7, 2.0, 3.0),
+        _ => (0.5, 4.0, 4.0),
+    };
+    let estad = |v: Vec<f32>| {
+        let mut v: Vec<f32> = v.into_iter().filter(|x| x.is_finite()).collect();
+        let m = mediana(&mut v);
+        let mut d: Vec<f32> = v.iter().map(|x| (x - m).abs()).collect();
+        (m, 1.4826 * mediana(&mut d))
+    };
+    let (mn, _) = estad(fotos.iter().map(|f| f.medida.pts.len() as f32).collect());
+    let (mfw, dfw) = estad(fotos.iter().map(|f| f.medida.fwhm).collect());
+    let (mci, dci) = estad(fotos.iter().map(|f| f.medida.cielo).collect());
+    for f in fotos.iter_mut() {
+        let m = &f.medida;
+        if (m.pts.len() as f32) < fmin * mn {
+            f.valida = false;
+            f.motivo = format!("pocas estrellas ({})", m.pts.len());
+        } else if !m.fwhm.is_finite() || m.fwhm > mfw + kf * dfw.max(0.1) {
+            f.valida = false;
+            f.motivo = format!("estrellas gordas o movidas ({:.1} px)", m.fwhm);
+        } else if m.cielo > mci + kc * dci.max(1.0) {
+            f.valida = false;
+            f.motivo = "cielo con nubes o claridad".into();
+        }
+    }
+    let nota = |f: &Foto| if f.valida { (f.medida.pts.len() as f32 / mn) / (f.medida.fwhm / mfw).powi(2) } else { 0.0 };
+    let iref = (0..fotos.len()).max_by(|&a, &b| nota(&fotos[a]).partial_cmp(&nota(&fotos[b])).unwrap()).unwrap();
+    let refe = fotos[iref].medida.pts.clone();
+    let (fw_ref, ruido_ref) = (fotos[iref].medida.fwhm, fotos[iref].medida.ruido);
+
+    // 3) alinear (solo con las listas de estrellas)
+    avisar(Progreso { fase: "Alineando".into(), hecho: 0, total: 1 });
+    let error_max = if op.exigencia == "estricta" { 0.6 } else { 0.9 };
+    fotos.par_iter_mut().for_each(|f| {
+        if !f.valida {
+            return;
+        }
+        match emparejar(&refe, &f.medida.pts) {
+            Some((t, n, err)) if n >= 15 && err <= error_max => {
+                f.trans = Some(t);
+                f.peso = (ruido_ref / f.medida.ruido).powi(2) * (fw_ref / f.medida.fwhm).powi(2);
+            }
+            Some((_, n, err)) => {
+                f.valida = false;
+                f.motivo = format!("no encaja bien ({n} estrellas, error {err:.2} px)");
+            }
+            None => {
+                f.valida = false;
+                f.motivo = "no se pudo alinear".into();
+            }
+        }
+    });
+    let pmax = fotos.iter().filter(|f| f.valida).map(|f| f.peso).fold(0.0f32, f32::max).max(1e-9);
+    fotos.iter_mut().for_each(|f| f.peso /= pmax);
+    let usar: Vec<&Foto> = fotos.iter().filter(|f| f.valida).collect();
+    if usar.len() < 2 {
+        return Err("Quedan menos de dos imágenes válidas: prueba con la exigencia «permisiva».".into());
+    }
+    let n = usar.len();
+
+    let preparar = |f: &Foto| -> Result<Imagen, String> {
+        let mut raw = fits::leer(&f.ruta)?;
+        calibrar(&mut raw.datos, &sesiones[f.sesion]);
+        let rgb = revelar(&raw.datos, w, h, pat);
+        drop(raw);
+        let mut al = deformar(&rgb, f.trans.as_ref().unwrap());
+        drop(rgb);
+        // igualar el fondo del cielo (solo un desplazamiento por color)
+        let fondo = al.medianas(8);
+        al.d.par_chunks_mut(3).for_each(|p| {
+            for k in 0..3 {
+                p[k] -= fondo[k];
+            }
+        });
+        Ok(al)
+    };
+
+    // 4) primera pasada: media y desviación ponderadas
+    let np = w * h;
+    let mut s1 = vec![0.0f64; np * 3];
+    let mut s2 = vec![0.0f64; np * 3];
+    let mut sw = vec![0.0f32; np];
+    let lote = 2;
+    for (i, grupo) in usar.chunks(lote).enumerate() {
+        if parar.load(Ordering::Relaxed) {
+            return Err("Apilado parado.".into());
+        }
+        let hechas: Vec<Result<Imagen, String>> = grupo.par_iter().map(|f| preparar(f)).collect();
+        for (f, al) in grupo.iter().zip(hechas) {
+            let al = al?;
+            let pw = f.peso as f64;
+            s1.par_chunks_mut(3)
+                .zip(s2.par_chunks_mut(3))
+                .zip(sw.par_iter_mut())
+                .zip(al.d.par_chunks(3))
+                .for_each(|(((a, b), c), x)| {
+                    if x[1].is_finite() {
+                        for k in 0..3 {
+                            let v = x[k] as f64;
+                            a[k] += pw * v;
+                            b[k] += pw * v * v;
+                        }
+                        *c += pw as f32;
+                    }
+                });
+        }
+        avisar(Progreso { fase: "Sumando (1.ª pasada)".into(), hecho: ((i + 1) * lote).min(n), total: n });
+    }
+    let mut media = vec![0.0f32; np * 3];
+    let mut sigma = vec![0.0f32; np * 3];
+    media
+        .par_chunks_mut(3)
+        .zip(sigma.par_chunks_mut(3))
+        .enumerate()
+        .for_each(|(i, (m, s))| {
+            let pw = (sw[i] as f64).max(1e-12);
+            for k in 0..3 {
+                let mu = s1[i * 3 + k] / pw;
+                m[k] = mu as f32;
+                s[k] = (s2[i * 3 + k] / pw - mu * mu).max(0.0).sqrt() as f32;
+            }
+        });
+    drop(s2);
+    let mut muestra: Vec<f32> = sigma.iter().step_by(97).copied().filter(|v| *v > 0.0).collect();
+    let suelo = 0.5 * mediana(&mut muestra);
+    sigma.par_iter_mut().for_each(|s| *s = s.max(suelo));
+
+    // 5) segunda pasada: lo que se sale de media ± kappa·sigma no vota
+    let kappa = op.kappa.max(1.5);
+    s1.par_iter_mut().for_each(|v| *v = 0.0);
+    let mut w3 = vec![0.0f32; np * 3];
+    let mut rechazados: u64 = 0;
+    let mut contados: u64 = 0;
+    for (i, grupo) in usar.chunks(lote).enumerate() {
+        if parar.load(Ordering::Relaxed) {
+            return Err("Apilado parado.".into());
+        }
+        let hechas: Vec<Result<Imagen, String>> = grupo.par_iter().map(|f| preparar(f)).collect();
+        for (f, al) in grupo.iter().zip(hechas) {
+            let al = al?;
+            let pw = f.peso;
+            let (r, c) = s1
+                .par_iter_mut()
+                .zip(w3.par_iter_mut())
+                .zip(al.d.par_iter())
+                .zip(media.par_iter().zip(sigma.par_iter()))
+                .map(|(((a, b), x), (m, s))| {
+                    if !x.is_finite() {
+                        return (0u64, 0u64);
+                    }
+                    if (x - m).abs() <= kappa * s {
+                        *a += (pw * x) as f64;
+                        *b += pw;
+                        (0, 1)
+                    } else {
+                        (1, 1)
+                    }
+                })
+                .reduce(|| (0, 0), |p, q| (p.0 + q.0, p.1 + q.1));
+            rechazados += r;
+            contados += c;
+        }
+        avisar(Progreso { fase: "Sumando sin satélites (2.ª pasada)".into(), hecho: ((i + 1) * lote).min(n), total: n });
+    }
+
+    let mut img = Imagen::nueva(w, h, 3);
+    img.d.par_iter_mut().enumerate().for_each(|(i, v)| {
+        *v = if w3[i] > 0.0 { (s1[i] / w3[i] as f64) as f32 } else { media[i] };
+    });
+    drop(s1);
+    drop(w3);
+    // fondos de los tres colores iguales (solo desplazamiento) y a 0..1
+    let fondo = img.medianas(8);
+    img.d.par_chunks_mut(3).for_each(|p| {
+        for k in 0..3 {
+            p[k] -= fondo[k];
+        }
+    });
+    let mut mu: Vec<f32> = img.d.iter().step_by(31).copied().filter(|v| v.is_finite()).collect();
+    let negro = percentil(&mut mu, 0.05);
+    let mut maxv = 0.0f32;
+    for v in &img.d {
+        if v.is_finite() && *v > maxv {
+            maxv = *v;
+        }
+    }
+    let escala = (maxv - negro).max(1.0);
+    img.d.par_iter_mut().for_each(|v| *v = ((*v - negro) / escala).clamp(0.0, 1.0));
+
+    let swmax = sw.iter().cloned().fold(0.0f32, f32::max).max(1e-9);
+    let cobertura: Vec<f32> = sw.par_iter().map(|v| v / swmax).collect();
+
+    let mut fw: Vec<f32> = usar.iter().map(|f| f.medida.fwhm).collect();
+    let informe = Informe {
+        objeto: objeto.clone(),
+        total,
+        usadas: n,
+        referencia: fotos[iref].nombre.clone(),
+        exposicion,
+        minutos: usar.iter().map(|f| sesiones[f.sesion].exposicion).sum::<f32>() / 60.0,
+        dark: nombre_dark,
+        fwhm: mediana(&mut fw),
+        rechazados_pct: 100.0 * rechazados as f32 / contados.max(1) as f32,
+        segundos: t0.elapsed().as_secs_f32(),
+        descartadas: fotos.iter().filter(|f| !f.valida).map(|f| (f.nombre.clone(), f.motivo.clone())).collect(),
+        fichero: String::new(),
+        sesiones: sesiones.len(),
+    };
+    Ok(Resultado { imagen: img, cobertura, informe })
+}
+
+/// Recorta los bordes a los que llegan pocas fotos (el telescopio mueve un poco el encuadre).
+pub fn recorte_automatico(cob: &[f32], w: usize, h: usize, minimo: f32) -> (usize, usize, usize, usize) {
+    let (mut x0, mut y0, mut x1, mut y1) = (0usize, 0usize, w, h);
+    let fila_mala = |y: usize, x0: usize, x1: usize| (x0..x1).step_by(4).any(|x| cob[y * w + x] < minimo);
+    let col_mala = |x: usize, y0: usize, y1: usize| (y0..y1).step_by(4).any(|y| cob[y * w + x] < minimo);
+    for _ in 0..(w + h) {
+        let mut cambio = false;
+        if y1 - y0 > 10 && fila_mala(y0, x0, x1) {
+            y0 += 1;
+            cambio = true;
+        }
+        if y1 - y0 > 10 && fila_mala(y1 - 1, x0, x1) {
+            y1 -= 1;
+            cambio = true;
+        }
+        if x1 - x0 > 10 && col_mala(x0, y0, y1) {
+            x0 += 1;
+            cambio = true;
+        }
+        if x1 - x0 > 10 && col_mala(x1 - 1, y0, y1) {
+            x1 -= 1;
+            cambio = true;
+        }
+        if !cambio {
+            break;
+        }
+    }
+    (x0, y0, x1 - x0, y1 - y0)
+}

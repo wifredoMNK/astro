@@ -1,0 +1,19 @@
+Modelos de inteligencia artificial de GraXpert
+==============================================
+
+Astro usa estos modelos del proyecto GraXpert (https://github.com/Steffenhir/GraXpert),
+obra del equipo de desarrollo de GraXpert y sus colaboradores. Si GraXpert está instalado, usa los
+suyos; los que falten los descarga la primera vez que hacen falta:
+
+  graxpert-background-1.0.1.onnx      quitar degradados del fondo
+  graxpert-denoise-3.0.2.onnx         quitar ruido
+  graxpert-deconv-object-1.0.1.onnx   nitidez de galaxias y nebulosas
+  graxpert-deconv-stellar-1.0.0.onnx  nitidez de estrellas
+
+Se distribuyen sin cambios con la licencia Creative Commons Reconocimiento-NoComercial-
+CompartirIgual 4.0 Internacional (CC BY-NC-SA 4.0): pueden usarse y repartirse citando a sus
+autores, sin fines comerciales y con la misma licencia. Los textos completos están en los
+ficheros *-LICENSE.html de esta carpeta.
+
+StarNet2 (https://www.starnetastro.com) no va incluido: su licencia no permite repartirlo.
+Astro lo descarga de su web oficial y lo instala aparte cuando se pide.

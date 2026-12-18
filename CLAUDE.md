@@ -1,0 +1,42 @@
+# CLAUDE.md — Astro
+
+Programa local (Windows y Mac) para **apilar y mejorar las imágenes de un telescopio** (cualquiera que guarde FIT).
+Rust + Tauri 2; la pantalla es HTML/JS plano en `ui/`. Investigación previa: [docs/investigacion.md](docs/investigacion.md).
+
+## Decisiones
+
+- **Solo local**, nada en menork.es (18/12/2026): las imágenes pesan mucho y la IA va en el propio equipo.
+- **Siempre FIT** de entrada y de salida intermedia.
+- **Se habla de «imágenes», nunca de «fotos»** (18/12/2026), en pantalla y en los mensajes.
+- **Navegación** (elegida el 18/12/2026, se aparta del estilo por defecto): columna fija a la izquierda con los
+  10 pasos; los mandos salen debajo del paso activo; **Atrás / Siguiente arriba de la columna**. Siguiente
+  aplica el paso si hace falta y avanza. Paso hecho = ✓; si se rehace uno, los de después se vuelven a hacer.
+  ↑/↓ cambian de paso.
+- **IA**: los modelos ONNX de **GraXpert** (fondo, ruido, nitidez) **no van en el instalador** (decidido el 18/12/2026,
+  para que ocupe poco): Astro usa los de un GraXpert instalado y descarga los que falten la primera vez, comprobando
+  su huella (`ia::descargar`, a la carpeta de datos de Astro). Licencia CC BY-NC-SA 4.0, ver `modelos/graxpert/licencias`.
+  Corren con onnxruntime (DirectML en Windows, CoreML en Mac). **StarNet2 no se puede repartir**: se usa el instalado
+  o se descarga el instalador oficial desde el paso Estrellas (`src-tauri/src/starnet.rs`). RC-Astro no: solo vive
+  dentro de PixInsight/Photoshop.
+- **Carpeta del dark opcional** (18/12/2026): si se elige, manda sobre el master dark de la carpeta de imágenes;
+  varias imágenes de dark sueltas se juntan en una.
+
+## Imágenes de prueba
+
+**No se nombra ninguna marca de telescopio** (18/12/2026): el programa vale para cualquiera, en pantalla, en el
+repositorio y en GitHub. Las de prueba: 16 bits, mosaico de color **GRBG** (`BAYERPAT`), BIAS 2064 en la cabecera;
+el `MasterDark_*.fit` va en la misma carpeta que las imágenes sueltas (`<objeto>_sub`). Ejemplo: M 31 (436 × 30 s).
+La compilación quita la carpeta de usuario de dentro del programa: `compilar-instaladores.ps1`.
+
+## Trabajar
+
+```
+npx tauri dev                       # la ventana, con recarga al tocar ui/
+cd src-tauri && cargo build --release --features pruebas --bin prueba    # apilar por línea de órdenes
+npx tauri build --bundles nsis      # instalador de Windows (ARM64 en este equipo)
+npx tauri build --bundles nsis --target x86_64-pc-windows-msvc --config src-tauri/tauri.x64.conf.json   # PC normales
+```
+
+`src-tauri/src/bin/`: `prueba` (apilar), `ia_prueba` (IA en un recorte), `cadena` (todos los pasos, JPG de cada uno).
+Repositorio **público**: github.com/wifredoMNK/astro (commits con el correo anónimo de GitHub). Los instaladores van como
+«release» (v0.1.0), no en el repositorio. El Mac necesita un Mac o un runner macOS de GitHub Actions.

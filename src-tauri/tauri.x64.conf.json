@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "target/release/DirectML.dll": null,
+      "target/x86_64-pc-windows-msvc/release/DirectML.dll": "DirectML.dll"
+    }
+  }
+}

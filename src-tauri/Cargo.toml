@@ -1,0 +1,65 @@
+[package]
+name = "astro"
+version = "0.1.0"
+description = "Apilado y procesado de imágenes de telescopio"
+license = "MIT"
+edition = "2021"
+default-run = "astro"
+
+[lib]
+name = "astro_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rayon = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff"] }
+ort = { version = "=2.0.0-rc.15" }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+base64 = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+ort = { version = "=2.0.0-rc.15", features = ["directml"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ort = { version = "=2.0.0-rc.15", features = ["coreml"] }
+
+[profile.dev]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+# programas de prueba: no van en el instalador (cargo build --features pruebas --bin prueba)
+[features]
+pruebas = []
+
+[[bin]]
+name = "astro"
+path = "src/main.rs"
+
+[[bin]]
+name = "prueba"
+path = "src/bin/prueba.rs"
+required-features = ["pruebas"]
+
+[[bin]]
+name = "ia_prueba"
+path = "src/bin/ia_prueba.rs"
+required-features = ["pruebas"]
+
+[[bin]]
+name = "cadena"
+path = "src/bin/cadena.rs"
+required-features = ["pruebas"]

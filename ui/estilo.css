@@ -1,0 +1,101 @@
+:root {
+  --fondo: #101317;
+  --texto: #d9dee4;
+  --suave: #8a939d;
+  --linea: #262c33;
+  --verde: #3fb950;
+  --verde-osc: #1f6f2b;
+  --rojo: #e5534b;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--fondo); color: var(--texto);
+  font: 14px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif; overflow: hidden; user-select: none; }
+body { display: grid; grid-template-columns: 300px 1fr; }
+
+/* ---------------- columna fija de pasos */
+#columna { height: 100vh; overflow-y: auto; border-right: 1px solid var(--linea); padding: 10px 14px 30px; }
+.nav { display: flex; gap: 8px; position: sticky; top: -10px; background: var(--fondo); padding: 10px 0 8px; margin-top: -10px; z-index: 2; }
+.nav button { flex: 1; }
+.objeto { color: var(--suave); font-size: 12px; margin: 2px 0 8px; min-height: 16px; }
+button { background: #1c2228; color: var(--texto); border: 1px solid #333b44; border-radius: 6px; padding: 7px 12px;
+  font: inherit; cursor: pointer; }
+button:hover { border-color: #4b5560; }
+button:disabled { opacity: .4; cursor: default; }
+button.principal { background: var(--verde-osc); border-color: var(--verde); color: #fff; }
+button.principal:hover { background: #26883a; }
+
+#pasos { list-style: none; margin: 0; padding: 0; }
+#pasos > li { border-top: 1px solid var(--linea); }
+#pasos .titulo { display: flex; align-items: center; gap: 10px; padding: 9px 4px; cursor: pointer; }
+#pasos .num { width: 22px; height: 22px; border-radius: 50%; border: 1px solid #3a434c; display: grid; place-items: center;
+  font-size: 12px; color: var(--suave); flex: none; }
+#pasos li.hecho .num { background: var(--verde-osc); border-color: var(--verde); color: #fff; }
+#pasos li.hecho .num::after { content: "✓"; }
+#pasos li.hecho .num span { display: none; }
+#pasos li.activo .titulo { color: var(--verde); font-weight: 600; }
+#pasos li.activo .num { border-color: var(--verde); }
+#pasos .estado { margin-left: auto; font-size: 11px; color: var(--suave); }
+#pasos .cuerpo { display: none; padding: 2px 4px 14px 36px; }
+#pasos li.activo .cuerpo { display: block; }
+
+.ayuda { color: var(--suave); font-size: 12px; margin: 0 0 10px; }
+.campo { margin: 10px 0; }
+.campo > label { display: flex; justify-content: space-between; font-size: 12px; color: var(--suave); margin-bottom: 3px; }
+.campo output { color: var(--texto); font-variant-numeric: tabular-nums; }
+input[type=range] { width: 100%; accent-color: var(--verde); }
+input[type=text], select { width: 100%; background: #171c21; color: var(--texto); border: 1px solid #333b44; border-radius: 6px;
+  padding: 6px 8px; font: inherit; user-select: text; }
+.opciones { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.opciones label, .marca { display: flex; gap: 8px; align-items: center; cursor: pointer; font-size: 13px; }
+input[type=radio], input[type=checkbox] { accent-color: var(--verde); }
+.fila { display: flex; gap: 6px; }
+.fila > * { flex: 1; }
+.dato { font-size: 12px; color: var(--suave); margin: 6px 0; }
+.dato b { color: var(--texto); font-weight: 600; }
+.botones { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+details { font-size: 12px; color: var(--suave); margin-top: 6px; }
+details ul { margin: 4px 0; padding-left: 16px; max-height: 160px; overflow: auto; user-select: text; }
+.rotulo { font-size: 12px; color: var(--suave); margin: 12px 0 2px; }
+.lista-hechos { font-size: 12px; user-select: text; word-break: break-all; }
+
+/* ---------------- visor */
+#visor { position: relative; height: 100vh; overflow: hidden; background: #050607; cursor: zoom-in; }
+#visor.detalle { cursor: grab; }
+#visor.detalle.arrastre { cursor: grabbing; }
+#foto { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; image-rendering: auto; }
+#visor.detalle #foto { inset: auto; width: auto; height: auto; object-fit: none; left: 0; top: 0; }
+.vacio { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: var(--suave); }
+.vacio img { width: 96px; margin: 0 auto 16px; opacity: .8; }
+.herr { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 12px; align-items: center; color: #6c757e; font-size: 12px; }
+.herr button { padding: 4px 10px; font-size: 12px; background: rgba(20,24,28,.85); }
+
+.espera { position: absolute; inset: 0; background: rgba(5,6,7,.93); display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 10px; cursor: default; }
+.espera img { width: 72px; }
+.latido { animation: latido 1.6s ease-in-out infinite; }
+@keyframes latido { 50% { transform: scale(.88); opacity: .6; } }
+#fase { font-size: 15px; }
+.barra { width: 320px; height: 6px; background: #22282e; border-radius: 3px; overflow: hidden; }
+#barra { height: 100%; width: 0; background: var(--verde); transition: width .2s; }
+#cuenta { font-size: 12px; color: var(--suave); min-height: 16px; }
+
+.aviso { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); background: #2a1416; border: 1px solid var(--rojo);
+  color: #ffd7d4; padding: 10px 16px; border-radius: 8px; max-width: 70%; white-space: pre-wrap; cursor: pointer; }
+.aviso.bien { background: #11261a; border-color: var(--verde); color: #d3f5dc; }
+[hidden] { display: none !important; }
+button.enlace { background: none; border: none; padding: 0; color: #5fbf6a; text-decoration: underline; cursor: pointer; font-size: inherit; }
+/* Atrás en rojo y Siguiente en verde cuando se pueden pulsar; apagados mientras trabaja */
+#atras:not(:disabled) { background: #6e2622; border-color: var(--rojo); color: #fff; }
+#atras:not(:disabled):hover { background: #87302b; }
+.nav button:disabled { background: #1c2228; border-color: #333b44; color: var(--suave); }
+/* paso activo contraído: solo su título */
+#pasos li.activo.cerrado .cuerpo { display: none; }
+#pasos li.activo.cerrado .titulo::after { content: "▸"; margin-left: 6px; color: var(--suave); font-weight: 400; }
+/* empezar de nuevo, al final de la lista */
+.reinicio { border-top: 1px solid var(--linea); padding-top: 12px; margin-top: 2px; }
+.reinicio button { width: 100%; }
+.rotulo-campo { font-size: 12px; color: var(--suave); margin: 4px 0 4px; }
+/* valor de cada barra y su botón de reiniciar */
+.valor { display: inline-flex; align-items: center; gap: 4px; }
+button.reini { padding: 0 5px; font-size: 12px; line-height: 16px; border-radius: 4px; background: none; border-color: transparent; color: var(--suave); }
+button.reini:hover { color: var(--texto); border-color: #4b5560; }
