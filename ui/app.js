@@ -613,7 +613,7 @@ function previaPronto() {
     if (!est.hay_origen || ocupado) return;
     const n = ++previaN;
     try {
-      const v = await invoke("previa", { paso: actual, params: P[PASOS[actual].id] });
+      const v = await invoke("previa", { paso: actual, params: P[PASOS[actual].id], estirado: P.estirar });
       if (n === previaN && !ocupado) { mostrar(v); vistaEsPrevia = true; }
     } catch (e) { /* se verá al aplicar */ }
   }, 90);
@@ -632,7 +632,7 @@ function colorPronto() {
     if (!est.hay_origen || ocupado || PASOS[actual].id !== "color") return;
     const n = ++colorN;
     try {
-      const v = await invoke("aplicar", { paso: IDX.color, params: P.color });
+      const v = await invoke("aplicar", { paso: IDX.color, params: P.color, estirado: P.estirar });
       if (n !== colorN) return;
       sucio.delete(IDX.color);
       await refrescar();
@@ -659,7 +659,7 @@ async function aplicar(i, contraer = false) {
     (id === "fondo" && P.fondo.metodo !== "ia") || (id === "estrellas" && P.estrellas.modo === "igual");
   esperar(true, (!nada && lentos[id]) || "Aplicando…"); // esperar() lo traduce
   try {
-    const v = await invoke("aplicar", { paso: i, params: P[id] });
+    const v = await invoke("aplicar", { paso: i, params: P[id], estirado: P.estirar });
     sucio.delete(i);
     await refrescar();
     mostrar(v);

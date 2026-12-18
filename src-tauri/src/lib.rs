@@ -468,17 +468,30 @@ fn hacer_paso(app: &AppHandle, s: &mut Sesion, paso: usize, p: &Value, entrada: 
     })
 }
 
+/// El Estirado con los valores de su paso, cuando se pasa a uno de después sin haberlo hecho.
+fn estirar_solo(app: &AppHandle, ss: &mut Sesion, params: Option<&Value>, parar: &AtomicBool) -> Result<(), String> {
+    let entrada = ss.entrada(LINEALES).cloned().ok_or("Primero apila o abre una imagen.")?;
+    let est = procesar::estadisticas(&entrada);
+    ss.estad[LINEALES] = Some(est);
+    let p = params.cloned().unwrap_or(json!({}));
+    let res = hacer_paso(app, ss, LINEALES, &p, &entrada, est, 1.0, false, parar)?;
+    ss.params[LINEALES] = p;
+    ss.hechos[LINEALES] = Some(res);
+    Ok(())
+}
+
 #[tauri::command]
-async fn aplicar(app: AppHandle, st: tauri::State<'_, Estado>, paso: usize, params: Value) -> Result<Value, String> {
+async fn aplicar(app: AppHandle, st: tauri::State<'_, Estado>, paso: usize, params: Value, estirado: Option<Value>) -> Result<Value, String> {
     let s = st.s.clone();
     let parar = st.parar.clone();
     parar.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
         let mut ss = s.lock().unwrap();
-        let entrada = ss.entrada(paso).cloned().ok_or("Primero apila o abre una imagen.")?;
+        // se han saltado pasos: el Estirado sí hace falta para los de después, así que se hace solo
         if paso > LINEALES && ss.hechos[LINEALES].is_none() {
-            return Err("Primero haz el paso Estirado.".into());
+            estirar_solo(&app, &mut ss, estirado.as_ref(), &parar)?;
         }
+        let entrada = ss.entrada(paso).cloned().ok_or("Primero apila o abre una imagen.")?;
         let est = match ss.estad[paso] {
             Some(e) => e,
             None => {
@@ -501,15 +514,16 @@ async fn aplicar(app: AppHandle, st: tauri::State<'_, Estado>, paso: usize, para
 }
 
 #[tauri::command]
-async fn previa(app: AppHandle, st: tauri::State<'_, Estado>, paso: usize, params: Value) -> Result<Value, String> {
+async fn previa(app: AppHandle, st: tauri::State<'_, Estado>, paso: usize, params: Value, estirado: Option<Value>) -> Result<Value, String> {
     let s = st.s.clone();
     let parar = st.parar.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut ss = s.lock().unwrap();
-        let entrada = ss.entrada(paso).cloned().ok_or("Primero apila o abre una imagen.")?;
+        // se han saltado pasos: el Estirado sí hace falta para los de después, así que se hace solo
         if paso > LINEALES && ss.hechos[LINEALES].is_none() {
-            return Err("Primero haz el paso Estirado.".into());
+            estirar_solo(&app, &mut ss, estirado.as_ref(), &parar)?;
         }
+        let entrada = ss.entrada(paso).cloned().ok_or("Primero apila o abre una imagen.")?;
         if ss.estad[paso].is_none() {
             ss.estad[paso] = Some(procesar::estadisticas(&entrada));
         }
