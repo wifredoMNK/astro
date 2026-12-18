@@ -14,6 +14,7 @@ Nada por ahora.
 - Estrellas: StarNet2 se pasa al entrar en el paso, «Parar» al momento y pide antes el Estirado.
 - «Antes» y «Original» también a tamaño real. «Empezar de nuevo» lo deja como al abrir.
 - Apilar: **una sola carpeta** que se organiza sola (noches, filtros, darks), u **abrir un FIT apilado**.
+- Saltar pasos: si se pasa a uno de después del Estirado sin hacerlo, se hace solo.
 
 ## Hechos en la 0.3.0 (18/12/2026)
 
