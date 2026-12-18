@@ -9,6 +9,10 @@ Diez pasos, uno detrás de otro, con **Atrás / Siguiente**:
 
 1. **Apilar** las imágenes sueltas de una o varias noches, cada una con su dark: mide cada imagen, descarta las
    malas, las alinea por las estrellas y las suma apartando satélites y aviones.
+   **Filtros distintos** (por ejemplo, una noche con filtro normal y otra con uno de doble banda, o con filtros de
+   Hα, OIII y SII): Astro lee el filtro de cada imagen (o lo eliges tú), apila cada filtro aparte, los alinea entre
+   sí y los junta en una imagen en color: **color natural reforzado** con el hidrógeno y el oxígeno, **HOO** o la
+   paleta **Hubble (SHO)**.
 2. **Recortar bordes** · 3. **Quitar degradados** · 4. **Color** · 5. **Nitidez** · 6. **Quitar ruido** ·
    7. **Aclarar** · 8. **Estrellas** (más pequeñas o fuera) · 9. **Retoque final** · 10. **Guardar** (JPG, TIFF, PNG, FIT).
 

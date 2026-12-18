@@ -34,6 +34,42 @@ pub struct Opciones {
     /// "permisiva", "normal" o "estricta"
     pub exigencia: String,
     pub kappa: f32,
+    /// Filtro de cada carpeta: "normal", "doble", "ha", "oiii" o "sii" (vacío = el de su cabecera).
+    #[serde(default)]
+    pub filtros: Vec<String>,
+    /// Cómo se juntan filtros distintos: "natural", "hoo" o "sho" (vacío = el que encaje).
+    #[serde(default)]
+    pub paleta: String,
+}
+
+/// Qué deja pasar un filtro, por el nombre que pone la cámara en la cabecera (FILTER).
+pub fn tipo_de_filtro(nombre: &str) -> &'static str {
+    let n = nombre.trim().to_uppercase();
+    let tiene = |v: &[&str]| v.iter().any(|x| n.contains(x));
+    let ha = tiene(&["HA", "H-A", "HALPHA", "H-ALPHA"]);
+    let o3 = tiene(&["OIII", "O3", "O-III"]);
+    if tiene(&["SII", "S2", "S-II"]) && !ha && !o3 {
+        "sii"
+    } else if ha && o3 || tiene(&["LP", "DUAL", "L-E", "L-X", "L-U", "NBZ", "ALP", "UHC", "QUAD", "TRI", "DOBLE"]) {
+        "doble"
+    } else if ha {
+        "ha"
+    } else if o3 {
+        "oiii"
+    } else {
+        "normal"
+    }
+}
+
+/// Nombre del filtro para el usuario.
+pub fn nombre_de_filtro(t: &str) -> &'static str {
+    match t {
+        "doble" => "doble banda",
+        "ha" => "Hα",
+        "oiii" => "OIII",
+        "sii" => "SII",
+        _ => "normal",
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -68,6 +104,8 @@ pub struct Informe {
     pub descartadas: Vec<(String, String)>,
     pub fichero: String,
     pub sesiones: usize,
+    /// Si se juntaron filtros distintos, cuáles y cómo ("" si solo hay uno).
+    pub filtros: String,
 }
 
 pub struct Resultado {
@@ -230,6 +268,7 @@ struct Sesion {
     base: f32,
     escala: f32,
     exposicion: f32,
+    filtro: String,
 }
 
 pub fn apilar(op: &Opciones, avisar: &(dyn Fn(Progreso) + Sync), parar: &AtomicBool) -> Result<Resultado, String> {
@@ -273,6 +312,10 @@ pub fn apilar(op: &Opciones, avisar: &(dyn Fn(Progreso) + Sync), parar: &AtomicB
         let num = |k: &str| f.get(k).and_then(|v| v.parse::<f64>().ok());
         let temp = num("CCD-TEMP").unwrap_or(0.0);
         let exp = num("EXPTIME").or(num("EXPOSURE")).unwrap_or(exposicion as f64) as f32;
+        let filtro = match op.filtros.get(i).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            Some(s) => s.to_string(),
+            None => tipo_de_filtro(f.get("FILTER").map(|s| s.as_str()).unwrap_or("")).to_string(),
+        };
         let (dark, nombre) = elegir_dark(darks_comunes.clone().unwrap_or(darks), w, temp, avisar, parar)?;
         nombres_dark.push(nombre);
         sesiones.push(Sesion {
@@ -281,6 +324,7 @@ pub fn apilar(op: &Opciones, avisar: &(dyn Fn(Progreso) + Sync), parar: &AtomicB
             base: num("BIAS").unwrap_or(0.0) as f32,
             escala: if exp > 0.0 && exposicion > 0.0 { exposicion / exp } else { 1.0 },
             exposicion: exp,
+            filtro,
         });
     }
     nombres_dark.dedup();
@@ -394,7 +438,6 @@ pub fn apilar(op: &Opciones, avisar: &(dyn Fn(Progreso) + Sync), parar: &AtomicB
     if usar.len() < 2 {
         return Err("Quedan menos de dos imágenes válidas: prueba con la exigencia «permisiva».".into());
     }
-    let n = usar.len();
 
     let preparar = |f: &Foto| -> Result<Imagen, String> {
         let mut raw = fits::leer(&f.ruta)?;
@@ -413,8 +456,10 @@ pub fn apilar(op: &Opciones, avisar: &(dyn Fn(Progreso) + Sync), parar: &AtomicB
         Ok(al)
     };
 
-    // 4) primera pasada: media y desviación ponderadas
+    // 4) y 5) suma de un grupo de imágenes (todas, o las de un mismo filtro): fondo del cielo a cero
     let np = w * h;
+    let integrar = |usar: &[&Foto], etiqueta: &str| -> Result<(Imagen, Vec<f32>, u64, u64), String> {
+    let n = usar.len();
     let mut s1 = vec![0.0f64; np * 3];
     let mut s2 = vec![0.0f64; np * 3];
     let mut sw = vec![0.0f32; np];
@@ -442,7 +487,7 @@ pub fn apilar(op: &Opciones, avisar: &(dyn Fn(Progreso) + Sync), parar: &AtomicB
                     }
                 });
         }
-        avisar(Progreso { fase: "Sumando (1.ª pasada)".into(), hecho: ((i + 1) * lote).min(n), total: n });
+        avisar(Progreso { fase: format!("Sumando{etiqueta} (1.ª pasada)"), hecho: ((i + 1) * lote).min(n), total: n });
     }
     let mut media = vec![0.0f32; np * 3];
     let mut sigma = vec![0.0f32; np * 3];
@@ -498,7 +543,7 @@ pub fn apilar(op: &Opciones, avisar: &(dyn Fn(Progreso) + Sync), parar: &AtomicB
             rechazados += r;
             contados += c;
         }
-        avisar(Progreso { fase: "Sumando sin satélites (2.ª pasada)".into(), hecho: ((i + 1) * lote).min(n), total: n });
+        avisar(Progreso { fase: format!("Sumando{etiqueta} sin satélites (2.ª pasada)"), hecho: ((i + 1) * lote).min(n), total: n });
     }
 
     let mut img = Imagen::nueva(w, h, 3);
@@ -507,13 +552,53 @@ pub fn apilar(op: &Opciones, avisar: &(dyn Fn(Progreso) + Sync), parar: &AtomicB
     });
     drop(s1);
     drop(w3);
-    // fondos de los tres colores iguales (solo desplazamiento) y a 0..1
+    // fondos de los tres colores a cero (solo desplazamiento)
     let fondo = img.medianas(8);
     img.d.par_chunks_mut(3).for_each(|p| {
         for k in 0..3 {
             p[k] -= fondo[k];
         }
     });
+    Ok((img, sw, rechazados, contados))
+    };
+
+    // un filtro: se suma todo junto; varios: cada filtro aparte y luego se juntan en un color
+    let mut grupos: Vec<String> = Vec::new();
+    for f in &usar {
+        let g = &sesiones[f.sesion].filtro;
+        if !grupos.contains(g) {
+            grupos.push(g.clone());
+        }
+    }
+    let (mut img, sw, rechazados, contados, filtros) = if grupos.len() <= 1 {
+        let (img, sw, r, c) = integrar(&usar, "")?;
+        (img, sw, r, c, String::new())
+    } else {
+        let mut hechas: Vec<(String, Imagen)> = Vec::new();
+        let mut cob: Vec<f32> = Vec::new();
+        let (mut r, mut c) = (0u64, 0u64);
+        for g in &grupos {
+            let de: Vec<&Foto> = usar.iter().copied().filter(|f| &sesiones[f.sesion].filtro == g).collect();
+            if de.len() < 2 {
+                return Err(format!("Del filtro {} quedan menos de dos imágenes válidas.", nombre_de_filtro(g)));
+            }
+            let (im, swg, rg, cg) = integrar(&de, &format!(" {}", nombre_de_filtro(g)))?;
+            let m = swg.iter().cloned().fold(0.0f32, f32::max).max(1e-9);
+            if cob.is_empty() {
+                cob = swg.iter().map(|v| v / m).collect();
+            } else {
+                cob.par_iter_mut().zip(swg.par_iter()).for_each(|(a, b)| *a = a.min(b / m));
+            }
+            r += rg;
+            c += cg;
+            hechas.push((g.clone(), im));
+        }
+        avisar(Progreso { fase: "Juntando los filtros".into(), hecho: 0, total: 1 });
+        let (im, desc) = combinar(hechas, &op.paleta);
+        (im, cob, r, c, desc)
+    };
+    let n = usar.len();
+    // a 0..1
     let mut mu: Vec<f32> = img.d.iter().step_by(31).copied().filter(|v| v.is_finite()).collect();
     let negro = percentil(&mut mu, 0.05);
     let mut maxv = 0.0f32;
@@ -543,8 +628,120 @@ pub fn apilar(op: &Opciones, avisar: &(dyn Fn(Progreso) + Sync), parar: &AtomicB
         descartadas: fotos.iter().filter(|f| !f.valida).map(|f| (f.nombre.clone(), f.motivo.clone())).collect(),
         fichero: String::new(),
         sesiones: sesiones.len(),
+        filtros,
     };
     Ok(Resultado { imagen: img, cobertura, informe })
+}
+
+/// Junta los apilados de filtros distintos (ya alineados entre sí) en una imagen en color.
+/// De cada filtro se saca lo que deja pasar: el normal da rojo, verde y azul; el de doble banda, el hidrógeno (Hα,
+/// en el rojo) y el oxígeno (OIII, en el verde y el azul). Cada canal se iguala de brillo y se reparte según la paleta.
+fn combinar(grupos: Vec<(String, Imagen)>, paleta: &str) -> (Imagen, String) {
+    let (w, h) = (grupos[0].1.w, grupos[0].1.h);
+    let np = w * h;
+    // r, g, b, ha, oiii, sii: suma y cuántos
+    let mut can: Vec<(Vec<f32>, usize)> = (0..6).map(|_| (Vec::new(), 0)).collect();
+    let mut sumar = |k: usize, v: Vec<f32>| {
+        let c = &mut can[k];
+        if c.1 == 0 {
+            c.0 = v;
+        } else {
+            c.0.par_iter_mut().zip(v.par_iter()).for_each(|(a, b)| *a += b);
+        }
+        c.1 += 1;
+    };
+    let plano = |im: &Imagen, k: usize| -> Vec<f32> { im.d.par_chunks(3).map(|p| p[k]).collect() };
+    let gb = |im: &Imagen| -> Vec<f32> { im.d.par_chunks(3).map(|p| 0.5 * (p[1] + p[2])).collect() };
+    let mut nombres = Vec::new();
+    for (t, im) in &grupos {
+        nombres.push(nombre_de_filtro(t));
+        match t.as_str() {
+            "doble" => {
+                sumar(3, plano(im, 0));
+                sumar(4, gb(im));
+            }
+            "ha" => sumar(3, plano(im, 0)),
+            "oiii" => sumar(4, gb(im)),
+            "sii" => sumar(5, plano(im, 0)),
+            _ => {
+                sumar(0, plano(im, 0));
+                sumar(1, plano(im, 1));
+                sumar(2, plano(im, 2));
+            }
+        }
+    }
+    drop(grupos);
+    // media de los que se repiten e igualados de brillo (lo brillante de la nebulosa a 1)
+    let mut ch: Vec<Option<Vec<f32>>> = can
+        .into_iter()
+        .map(|(mut v, n)| {
+            if n == 0 {
+                return None;
+            }
+            let mut m: Vec<f32> = v.iter().step_by(13).copied().filter(|x| x.is_finite()).collect();
+            let alto = percentil(&mut m, 0.995).max(1e-6) * n as f32;
+            v.par_iter_mut().for_each(|x| *x /= alto);
+            Some(v)
+        })
+        .collect();
+    let rgb = ch[0].is_some();
+    // lo que falta se saca de lo que hay
+    if ch[3].is_none() {
+        ch[3] = ch[0].clone();
+    }
+    if ch[4].is_none() {
+        ch[4] = match (&ch[1], &ch[2]) {
+            (Some(g), Some(b)) => Some(g.par_iter().zip(b.par_iter()).map(|(g, b)| 0.5 * (g + b)).collect()),
+            _ => ch[3].clone(),
+        };
+    }
+    if ch[3].is_none() {
+        ch[3] = ch[4].clone();
+    }
+    let sii = ch[5].is_some();
+    let ha = ch[3].take().unwrap();
+    let o3 = ch[4].take().unwrap();
+    let paleta = match paleta {
+        "hoo" | "sho" => paleta,
+        "natural" if rgb => "natural",
+        _ if rgb => "natural",
+        _ => "hoo",
+    };
+    let mut img = Imagen::nueva(w, h, 3);
+    let d = &mut img.d;
+    match paleta {
+        "sho" => {
+            let s2 = ch[5].take();
+            d.par_chunks_mut(3).enumerate().for_each(|(i, p)| {
+                p[0] = s2.as_ref().map(|s| s[i]).unwrap_or(ha[i]);
+                p[1] = if sii { ha[i] } else { 0.5 * (ha[i] + o3[i]) };
+                p[2] = o3[i];
+            });
+        }
+        "natural" => {
+            let (r, g, b) = (ch[0].take().unwrap(), ch[1].take().unwrap(), ch[2].take().unwrap());
+            d.par_chunks_mut(3).enumerate().for_each(|(i, p)| {
+                p[0] = r[i].max(ha[i]);
+                p[1] = g[i].max(0.5 * o3[i]);
+                p[2] = b[i].max(o3[i]);
+            });
+        }
+        _ => {
+            d.par_chunks_mut(3).enumerate().for_each(|(i, p)| {
+                p[0] = ha[i];
+                p[1] = o3[i];
+                p[2] = o3[i];
+            });
+        }
+    }
+    let _ = np;
+    nombres.dedup();
+    let como = match paleta {
+        "sho" => "paleta Hubble (SHO)",
+        "natural" => "color natural reforzado",
+        _ => "HOO",
+    };
+    (img, format!("{} → {}", nombres.join(" + "), como))
 }
 
 /// Recorta los bordes a los que llegan pocas fotos (el telescopio mueve un poco el encuadre).

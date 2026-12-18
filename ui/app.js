@@ -21,7 +21,7 @@ const IDX = Object.fromEntries(PASOS.map((p, i) => [p.id, i]));
 const AL_MOMENTO = new Set(["recortar", "color", "estirar", "estrellas", "ajustes"]);
 
 const P = {
-  apilar: { carpetas: [""], darks: "", exigencia: "normal" },
+  apilar: { carpetas: [""], filtros: [], paleta: "", darks: "", exigencia: "normal" },
   recortar: { auto: true, margen: 0 },
   fondo: { metodo: "ia", grado: 2, suavizado: 0, dividir: false },
   color: { auto: true, r: 1, g: 1, b: 1, verde: 0.5 },
@@ -44,6 +44,11 @@ if (P.apilar.carpeta !== undefined) {
   delete P.apilar.carpeta;
 }
 if (!Array.isArray(P.apilar.carpetas) || !P.apilar.carpetas.length) P.apilar.carpetas = [""];
+if (!Array.isArray(P.apilar.filtros)) P.apilar.filtros = [];
+const FILTROS = [["normal", "Normal (color)"], ["doble", "Doble banda (Hα + OIII)"], ["ha", "Solo Hα"], ["oiii", "Solo OIII"], ["sii", "Solo SII"]];
+const filtroDe = (i) => P.apilar.filtros[i] || (cuentas[i] && cuentas[i].tipo) || "normal";
+// las carpetas con algo escrito y su filtro, en el mismo orden
+const conFiltro = () => P.apilar.carpetas.map((c, i) => [c.trim(), filtroDe(i)]).filter(([c]) => c);
 const carpetas = () => P.apilar.carpetas.map((c) => c.trim()).filter(Boolean);
 const guardarParams = () => localStorage.setItem("astro-params", JSON.stringify(P));
 let actual = 0;
@@ -241,7 +246,8 @@ function cuerpo(id) {
         const n = cuentas[i];
         h += `<div class="campo"><div class="fila"><input type="text" data-ci="${i}" value="${esc(c)}" placeholder="Carpeta de las imágenes sueltas"><button data-elegir="${i}" style="flex:none">Elegir…</button>${cs.length > 1 ? `<button data-quitar="${i}" style="flex:none" title="Quitar esta carpeta">×</button>` : ""}</div>`;
         if (n) h += `<p class="dato"><b>${n.fotos}</b> imágenes${n.exposicion ? ` de ${fmt(n.exposicion, 0)} s` : ""} (${duracion(n.minutos * 60)})` +
-          `${P.apilar.darks ? "" : ` · ${n.darks ? "con dark" : "sin dark"}`}${n.objeto ? ` · <b>${esc(n.objeto)}</b>` : ""}</p>`;
+          `${P.apilar.darks ? "" : ` · ${n.darks ? "con dark" : "sin dark"}`}${n.objeto ? ` · <b>${esc(n.objeto)}</b>` : ""}</p>` +
+          `<div class="fila filtro"><span>Filtro</span><select data-fi="${i}" title="${n.filtro ? `La imagen dice «${esc(n.filtro)}»` : "La imagen no dice qué filtro lleva"}">${FILTROS.map(([v, t]) => `<option value="${v}"${filtroDe(i) === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>`;
         h += `</div>`;
       });
       h += `<div class="botones"><button id="otra-carpeta">+ Añadir otra noche</button></div>`;
@@ -250,6 +256,14 @@ function cuerpo(id) {
         h += `<p class="dato">En total: <b>${vs.reduce((a, n) => a + n.fotos, 0)}</b> imágenes (${duracion(vs.reduce((a, n) => a + n.minutos, 0) * 60)})</p>`;
         const objs = [...new Set(vs.map((n) => n.objeto).filter(Boolean))];
         if (objs.length > 1) h += `<p class="dato" style="color:var(--rojo)">Ojo: las carpetas son de objetos distintos (${objs.map(esc).join(", ")}).</p>`;
+      }
+      const tipos = [...new Set(P.apilar.carpetas.map((c, i) => (c.trim() && cuentas[i] ? filtroDe(i) : null)).filter(Boolean))];
+      if (tipos.length > 1) {
+        const hayNormal = tipos.includes("normal");
+        const opc = [["", "Automático"], ...(hayNormal ? [["natural", "Color natural reforzado con Hα y OIII"]] : []),
+          ["hoo", "HOO: hidrógeno en rojo, oxígeno en azul verdoso"], ["sho", "SHO: paleta Hubble (dorado y azul)"]];
+        h += `<div class="campo"><label>Filtros distintos: se apila cada uno aparte y se juntan así</label>
+          <select data-fp>${opc.map(([v, t]) => `<option value="${v}"${P.apilar.paleta === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>`;
       }
       const c0 = cuentas[0];
       if (c0 && c0.apilados && c0.apilados.length) {
@@ -272,6 +286,7 @@ function cuerpo(id) {
         h += `<div class="rotulo">Resultado</div>`;
         if (inf.abierto) h += `<p class="dato">Abierto: <b>${esc(inf.fichero.split(/[\\/]/).pop())}</b>${inf.usadas ? ` (${esc(inf.usadas)} imágenes)` : ""}</p>`;
         else {
+          if (inf.filtros) h += `<p class="dato">Filtros: <b>${esc(inf.filtros)}</b></p>`;
           h += `<p class="dato">Usadas <b>${inf.usadas}</b> de ${inf.total} imágenes${inf.sesiones > 1 ? ` de ${inf.sesiones} noches` : ""} · <b>${duracion(inf.minutos * 60)}</b> de exposición<br>
             Estrellas de ${fmt(inf.fwhm, 1)} px · ${fmt(inf.rechazados_pct, 2)} % de puntos apartados (satélites, aviones)<br>
             Hecho en ${duracion(inf.segundos)} · guardado como <b>${esc(inf.fichero.split(/[\\/]/).pop())}</b></p>`;
@@ -401,11 +416,16 @@ function enlazar() {
     else if (AL_MOMENTO.has(p) || (p === "fondo" && P.fondo.metodo === "poli")) previaPronto();
   }));
   document.querySelectorAll("[data-ci]").forEach((el) => (el.onchange = () => {
-    P.apilar.carpetas[+el.dataset.ci] = el.value.trim(); guardarParams(); contarFotos();
+    P.apilar.carpetas[+el.dataset.ci] = el.value.trim(); P.apilar.filtros[+el.dataset.ci] = ""; guardarParams(); contarFotos();
   }));
+  document.querySelectorAll("[data-fi]").forEach((el) => (el.onchange = () => {
+    P.apilar.filtros[+el.dataset.fi] = el.value; sucio.add(0); guardarParams(); pintar();
+  }));
+  const fp = document.querySelector("[data-fp]");
+  if (fp) fp.onchange = () => { P.apilar.paleta = fp.value; sucio.add(0); guardarParams(); };
   document.querySelectorAll("[data-elegir]").forEach((b) => (b.onclick = () => elegirCarpeta(+b.dataset.elegir)));
   document.querySelectorAll("[data-quitar]").forEach((b) => (b.onclick = () => {
-    P.apilar.carpetas.splice(+b.dataset.quitar, 1); cuentas.splice(+b.dataset.quitar, 1); guardarParams(); pintar();
+    P.apilar.carpetas.splice(+b.dataset.quitar, 1); P.apilar.filtros.splice(+b.dataset.quitar, 1); cuentas.splice(+b.dataset.quitar, 1); guardarParams(); pintar();
   }));
   const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
   on("otra-carpeta", () => elegirCarpeta(P.apilar.carpetas.length));
@@ -524,7 +544,10 @@ async function elegirCarpeta(i) {
   const r = await T.dialog.open({ directory: true, defaultPath: P.apilar.carpetas[i] || carpetas()[0] || undefined });
   if (!r) return;
   P.apilar.carpetas[i] = r;
-  P.apilar.carpetas = P.apilar.carpetas.filter((c, k) => c || k === 0);
+  P.apilar.filtros[i] = ""; // carpeta nueva: el filtro, el que diga su cabecera
+  const quedan = P.apilar.carpetas.map((c, k) => c || k === 0);
+  P.apilar.filtros = P.apilar.carpetas.map((c, k) => P.apilar.filtros[k] || "").filter((f, k) => quedan[k]);
+  P.apilar.carpetas = P.apilar.carpetas.filter((c, k) => quedan[k]);
   guardarParams();
   await contarFotos();
 }
@@ -550,7 +573,7 @@ async function hacerApilar() {
   if (!carpetas().length) { aviso("Elige primero la carpeta de las imágenes sueltas."); return; }
   esperar(true, "Preparando…");
   try {
-    const r = await invoke("apilar", { carpetas: carpetas(), darks: P.apilar.darks || null, exigencia: P.apilar.exigencia });
+    const r = await invoke("apilar", { carpetas: conFiltro().map((x) => x[0]), filtros: conFiltro().map((x) => x[1]), paleta: P.apilar.paleta || null, darks: P.apilar.darks || null, exigencia: P.apilar.exigencia });
     fueHecho = new Set();
     await refrescar();
     mostrar(r.vista);

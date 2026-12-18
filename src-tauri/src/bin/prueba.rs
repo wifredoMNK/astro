@@ -4,7 +4,9 @@ use astro_lib::{apilar, fits};
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let op = apilar::Opciones { carpetas: a[1].split(';').map(String::from).collect(), darks: std::env::var("DARKS").ok(), exigencia: a.get(3).cloned().unwrap_or("normal".into()), kappa: 3.0 };
+    let op = apilar::Opciones { carpetas: a[1].split(';').map(String::from).collect(), filtros: std::env::var("FILTROS").map(|s| s.split(';').map(String::from).collect()).unwrap_or_default(),
+        paleta: std::env::var("PALETA").unwrap_or_default(),
+        darks: std::env::var("DARKS").ok(), exigencia: a.get(3).cloned().unwrap_or("normal".into()), kappa: 3.0 };
     let parar = AtomicBool::new(false);
     let ultimo = std::sync::Mutex::new(String::new());
     let r = apilar::apilar(&op, &|p: apilar::Progreso| {

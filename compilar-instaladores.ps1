@@ -2,6 +2,8 @@
 # Quita la carpeta del usuario de dentro del programa, para que no aparezca su nombre.
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
+# fuera los instaladores de versiones anteriores
+Remove-Item src-tauri\target\release\bundle\nsis\*.exe, src-tauri\target\x86_64-pc-windows-msvc\release\bundle\nsis\*.exe -ErrorAction SilentlyContinue
 $env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=~"
 npx tauri build --bundles nsis
 if ($LASTEXITCODE) { exit 1 }

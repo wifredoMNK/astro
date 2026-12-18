@@ -4,7 +4,8 @@ No tocar nada hasta que se diga que se empiece. Ni instaladores nuevos hasta que
 
 ## Pendientes
 
-(ninguno)
+- **Idiomas** (pedido el 18/12/2026, para la versión siguiente a la de los filtros): inglés, francés, italiano y alemán.
+  Un solo instalador: coge el idioma de Windows (o se elige al instalar) y dentro hay un selector para cambiarlo.
 
 ## Hechos (18/12/2026)
 

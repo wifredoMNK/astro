@@ -160,10 +160,12 @@ fn contar(carpeta: String) -> Result<Value, String> {
     let (luces, darks) = apilar::listar(Path::new(&carpeta))?;
     let mut objeto = String::new();
     let mut exp = 0.0;
+    let mut filtro = String::new();
     if let Some(p) = luces.first() {
         if let Ok((cab, _, _)) = fits::leer_cabecera(p) {
             objeto = cab.get("OBJECT").cloned().unwrap_or_default();
             exp = cab.get("EXPTIME").or(cab.get("EXPOSURE")).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+            filtro = cab.get("FILTER").cloned().unwrap_or_default();
         }
     }
     let apilados: Vec<String> = std::fs::read_dir(&carpeta)
@@ -174,7 +176,8 @@ fn contar(carpeta: String) -> Result<Value, String> {
                 .collect()
         })
         .unwrap_or_default();
-    Ok(json!({ "fotos": luces.len(), "darks": darks.len(), "objeto": objeto, "exposicion": exp, "minutos": exp * luces.len() as f64 / 60.0, "apilados": apilados }))
+    Ok(json!({ "fotos": luces.len(), "darks": darks.len(), "objeto": objeto, "exposicion": exp, "minutos": exp * luces.len() as f64 / 60.0, "apilados": apilados,
+        "filtro": filtro, "tipo": apilar::tipo_de_filtro(&filtro) }))
 }
 
 #[tauri::command]
@@ -195,13 +198,13 @@ fn nuevo_origen(s: &mut Sesion, img: Imagen, cob: Option<Vec<f32>>, informe: Val
 }
 
 #[tauri::command]
-async fn apilar(app: AppHandle, st: tauri::State<'_, Estado>, carpetas: Vec<String>, darks: Option<String>, exigencia: String) -> Result<Value, String> {
+async fn apilar(app: AppHandle, st: tauri::State<'_, Estado>, carpetas: Vec<String>, darks: Option<String>, exigencia: String, filtros: Option<Vec<String>>, paleta: Option<String>) -> Result<Value, String> {
     let s = st.s.clone();
     let parar = st.parar.clone();
     parar.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
         let carpeta = carpetas.first().cloned().unwrap_or_default();
-        let op = apilar::Opciones { carpetas, darks, exigencia, kappa: 3.0 };
+        let op = apilar::Opciones { carpetas, darks, exigencia, kappa: 3.0, filtros: filtros.unwrap_or_default(), paleta: paleta.unwrap_or_default() };
         let a2 = app.clone();
         let r = apilar::apilar(&op, &move |p| avisar(&a2, &p.fase, p.hecho, p.total), &parar)?;
         let mut inf = r.informe;

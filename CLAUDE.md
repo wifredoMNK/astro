@@ -18,6 +18,9 @@ Rust + Tauri 2; la pantalla es HTML/JS plano en `ui/`. Investigación previa: [d
   Corren con onnxruntime (DirectML en Windows, CoreML en Mac). **StarNet2 no se puede repartir**: se usa el instalado
   o se descarga el instalador oficial desde el paso Estrellas (`src-tauri/src/starnet.rs`). RC-Astro no: solo vive
   dentro de PixInsight/Photoshop.
+- **Filtros distintos** (18/12/2026): cada carpeta lleva su filtro (`FILTER` de la cabecera o el que elija el usuario:
+  normal, doble banda, Hα, OIII, SII); todas se alinean juntas, cada filtro se suma aparte y se juntan en color
+  (`apilar::combinar`: natural reforzado, HOO o SHO; sin SII, el SHO lo imita).
 - **Carpeta del dark opcional** (18/12/2026): si se elige, manda sobre el master dark de la carpeta de imágenes;
   varias imágenes de dark sueltas se juntan en una.
 
