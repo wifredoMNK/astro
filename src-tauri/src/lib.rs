@@ -227,6 +227,28 @@ fn idioma_instalado() -> Option<String> {
     )
 }
 
+/// Lo que hay en la carpeta elegida, ya organizado: grupos de imágenes sueltas (noche, filtro) con su dark.
+#[tauri::command]
+async fn explorar(carpeta: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (grupos, apilados) = apilar::explorar(Path::new(&carpeta))?;
+        let g: Vec<Value> = grupos
+            .iter()
+            .map(|g| {
+                json!({
+                    "clave": g.clave(), "sitio": g.sitio, "fotos": g.luces.len(), "exposicion": g.exposicion, "minutos": g.exposicion * g.luces.len() as f64 / 60.0,
+                    "filtro": g.filtro, "tipo": apilar::tipo_de_filtro(&g.filtro), "objeto": g.objeto, "fecha": g.fecha,
+                    "darks": g.darks.len(), "master": g.darks.iter().any(|d| d.file_name().unwrap().to_string_lossy().to_lowercase().starts_with("masterdark")),
+                    "sitio_dark": g.sitio_dark,
+                })
+            })
+            .collect();
+        Ok(json!({ "grupos": g, "apilados": apilados }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn contar_darks(carpeta: String) -> Result<Value, String> {
     let v = apilar::listar_darks(Path::new(&carpeta))?;
@@ -245,13 +267,14 @@ fn nuevo_origen(s: &mut Sesion, img: Imagen, cob: Option<Vec<f32>>, informe: Val
 }
 
 #[tauri::command]
-async fn apilar(app: AppHandle, st: tauri::State<'_, Estado>, carpetas: Vec<String>, darks: Option<String>, exigencia: String, filtros: Option<Vec<String>>, paleta: Option<String>) -> Result<Value, String> {
+async fn apilar(app: AppHandle, st: tauri::State<'_, Estado>, carpetas: Option<Vec<String>>, raiz: Option<String>, objeto: Option<String>, fuera: Option<Vec<String>>, filtro_grupo: Option<std::collections::HashMap<String, String>>, darks: Option<String>, exigencia: String, filtros: Option<Vec<String>>, paleta: Option<String>) -> Result<Value, String> {
     let s = st.s.clone();
     let parar = st.parar.clone();
     parar.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
-        let carpeta = carpetas.first().cloned().unwrap_or_default();
-        let op = apilar::Opciones { carpetas, darks, exigencia, kappa: 3.0, filtros: filtros.unwrap_or_default(), paleta: paleta.unwrap_or_default() };
+        let carpetas = carpetas.unwrap_or_default();
+        let carpeta = raiz.clone().filter(|r| !r.trim().is_empty()).or(carpetas.first().cloned()).unwrap_or_default();
+        let op = apilar::Opciones { carpetas, raiz, objeto, fuera: fuera.unwrap_or_default(), filtro_grupo: filtro_grupo.unwrap_or_default(), darks, exigencia, kappa: 3.0, filtros: filtros.unwrap_or_default(), paleta: paleta.unwrap_or_default() };
         let a2 = app.clone();
         let r = apilar::apilar(&op, &move |p| avisar(&a2, &p.fase, p.hecho, p.total), &parar)?;
         let mut inf = r.informe;
@@ -661,7 +684,7 @@ pub fn run() {
             Ok(())
         })
         .manage(Estado { s: Arc::new(Mutex::new(ses)), parar: Arc::new(AtomicBool::new(false)) })
-        .invoke_handler(tauri::generate_handler![estado, idioma_instalado, contar, contar_darks, apilar, abrir, aplicar, previa, ver, detalle, parar, exportar, instalar_starnet, descargar_ia, reiniciar, mostrar_carpeta])
+        .invoke_handler(tauri::generate_handler![estado, idioma_instalado, contar, explorar, contar_darks, apilar, abrir, aplicar, previa, ver, detalle, parar, exportar, instalar_starnet, descargar_ia, reiniciar, mostrar_carpeta])
         .run(tauri::generate_context!())
         .expect("error al arrancar");
 }

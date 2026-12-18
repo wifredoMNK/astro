@@ -21,7 +21,7 @@ const IDX = Object.fromEntries(PASOS.map((p, i) => [p.id, i]));
 const AL_MOMENTO = new Set(["recortar", "color", "estirar", "estrellas", "ajustes"]);
 
 const P = {
-  apilar: { origen: "carpetas", fit: "", carpetas: [""], filtros: [], paleta: "", darks: "", exigencia: "normal" },
+  apilar: { origen: "carpetas", fit: "", carpeta: "", objeto: "", fuera: [], filtroGrupo: {}, paleta: "", darks: "", exigencia: "normal" },
   recortar: { auto: true, margen: 0 },
   fondo: { metodo: "ia", grado: 2, suavizado: 0, dividir: false },
   color: { auto: true, temperatura: 0, tinte: 0, verde: 0.5 },
@@ -39,24 +39,39 @@ try {
   const g = JSON.parse(localStorage.getItem("astro-params") || "{}");
   for (const k of Object.keys(P)) if (g[k]) Object.assign(P[k], g[k]);
 } catch (x) {}
-// antes había una sola carpeta
-if (P.apilar.carpeta !== undefined) {
-  if (P.apilar.carpeta && !(P.apilar.carpetas || []).some(Boolean)) P.apilar.carpetas = [P.apilar.carpeta];
-  delete P.apilar.carpeta;
-}
-if (!Array.isArray(P.apilar.carpetas) || !P.apilar.carpetas.length) P.apilar.carpetas = [""];
-if (!Array.isArray(P.apilar.filtros)) P.apilar.filtros = [];
+// antes se ponía una carpeta por noche: ahora una sola, con todo dentro
+if (!P.apilar.carpeta && Array.isArray(P.apilar.carpetas)) P.apilar.carpeta = P.apilar.carpetas.find(Boolean) || "";
+delete P.apilar.carpetas;
+delete P.apilar.filtros;
+if (!Array.isArray(P.apilar.fuera)) P.apilar.fuera = [];
+if (!P.apilar.filtroGrupo || typeof P.apilar.filtroGrupo !== "object") P.apilar.filtroGrupo = {};
 const FILTROS = [["normal", "Normal (color)"], ["doble", "Doble banda (Hα + OIII)"], ["ha", "Solo Hα"], ["oiii", "Solo OIII"], ["sii", "Solo SII"]];
-const filtroDe = (i) => P.apilar.filtros[i] || (cuentas[i] && cuentas[i].tipo) || "normal";
-// las carpetas con algo escrito y su filtro, en el mismo orden
-const conFiltro = () => P.apilar.carpetas.map((c, i) => [c.trim(), filtroDe(i)]).filter(([c]) => c);
-const carpetas = () => P.apilar.carpetas.map((c) => c.trim()).filter(Boolean);
+const raiz = () => (P.apilar.carpeta || "").trim();
+let explorado = null; // lo que hay en la carpeta elegida: { grupos, apilados }
+let explorando = false;
+// los objetos que hay dentro (si son varios, se elige uno) y los grupos del elegido
+function objetos() {
+  const m = new Map();
+  for (const g of (explorado && explorado.grupos) || []) m.set(g.objeto, (m.get(g.objeto) || 0) + g.minutos);
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([o]) => o);
+}
+function objetoElegido() {
+  const os = objetos();
+  if (os.length < 2) return "";
+  return os.includes(P.apilar.objeto) ? P.apilar.objeto : os[0];
+}
+function gruposDelObjeto() {
+  const o = objetoElegido();
+  return ((explorado && explorado.grupos) || []).filter((g) => !o || g.objeto === o);
+}
+const usado = (g) => !P.apilar.fuera.includes(g.clave);
+const filtroDe = (g) => P.apilar.filtroGrupo[g.clave] || g.tipo || "normal";
+const fechaCorta = (f) => (f && f.length >= 10 ? `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}` : "");
 const guardarParams = () => localStorage.setItem("astro-params", JSON.stringify(P));
 let actual = 0;
 let est = { hechos: [], hay_origen: false, modelos: {}, starnet: null, informe: null, nombre: "" };
 let fueHecho = new Set();
 const sucio = new Set();
-let cuentas = []; // recuento de cada carpeta de imágenes
 let cerrado = false; // el paso activo, contraído tras terminarlo
 let cuentaDark = null; // recuento de la carpeta del dark
 let guardados = null;
@@ -244,44 +259,46 @@ function cuerpo(id) {
   const inf = est.informe || {};
   switch (id) {
     case "apilar": {
-      const cs = P.apilar.carpetas;
       // o se apilan imágenes sueltas, o se abre un FIT ya apilado: nunca las dos cosas
       let h = radios("apilar", "origen", [["carpetas", "Apilar imágenes sueltas"], ["fit", "Abrir un FIT ya apilado"]]);
-      const c0 = cuentas[0];
       if (P.apilar.origen === "fit") {
         h += `<div class="campo"><div class="fila"><input type="text" id="ruta-fit" value="${esc(P.apilar.fit)}" placeholder="${t("Fichero FIT apilado")}"><button id="abrir-fit" style="flex:none">${t("Elegir…")}</button></div></div>`;
-        if (c0 && c0.apilados && c0.apilados.length) {
-          h += `<p class="dato">${t("Ya apiladas antes: {}", c0.apilados.map((n) => `<button class="enlace" data-abrir="${esc(n)}" title="${t("Abrir sin volver a apilar")}">${esc(n)}</button>`).join(" "))}</p>`;
+        if (explorado && explorado.apilados.length) {
+          h += `<p class="dato">${t("Ya apiladas antes: {}", explorado.apilados.map((n) => `<button class="enlace" data-abrir="${esc(n)}" title="${t("Abrir sin volver a apilar")}">${esc(n)}</button>`).join(" "))}</p>`;
         }
         if (inf.fichero && inf.abierto) h += `<div class="rotulo">${t("Resultado")}</div><p class="dato">${t("Abierto: {}", `<b>${esc(inf.fichero.split(/[\\/]/).pop())}</b>`)}${inf.usadas ? t(" ({} imágenes)", esc(inf.usadas)) : ""}</p>`;
         return h;
       }
-      h += `<div class="rotulo-campo">${cs.length > 1 ? t("Carpetas con las imágenes sueltas (una por noche)") : t("Carpeta con las imágenes sueltas")}</div>`;
-      cs.forEach((c, i) => {
-        const n = cuentas[i];
-        h += `<div class="campo"><div class="fila"><input type="text" data-ci="${i}" value="${esc(c)}" placeholder="${t("Carpeta de las imágenes sueltas")}"><button data-elegir="${i}" style="flex:none">${t("Elegir…")}</button>${cs.length > 1 ? `<button data-quitar="${i}" style="flex:none" title="${t("Quitar esta carpeta")}">×</button>` : ""}</div>`;
-        if (n) h += `<p class="dato">${n.exposicion ? t("{} imágenes de {} s", `<b>${n.fotos}</b>`, fmt(n.exposicion, 0)) : t("{} imágenes", `<b>${n.fotos}</b>`)} (${duracion(n.minutos * 60)})` +
-          `${P.apilar.darks ? "" : ` · ${n.darks ? t("con dark") : t("sin dark")}`}${n.objeto ? ` · <b>${esc(n.objeto)}</b>` : ""}</p>` +
-          `<div class="fila filtro"><span>${t("Filtro")}</span><select data-fi="${i}" title="${n.filtro ? t("La imagen dice «{}»", esc(n.filtro)) : t("La imagen no dice qué filtro lleva")}">${FILTROS.map(([v, x]) => `<option value="${v}"${filtroDe(i) === v ? " selected" : ""}>${t(x)}</option>`).join("")}</select></div>`;
-        h += `</div>`;
-      });
-      h += `<div class="botones"><button id="otra-carpeta">${t("+ Añadir otra noche")}</button></div>`;
-      const vs = cuentas.filter(Boolean);
-      if (vs.length > 1) {
-        h += `<p class="dato">${t("En total: {} imágenes ({})", `<b>${vs.reduce((a, n) => a + n.fotos, 0)}</b>`, duracion(vs.reduce((a, n) => a + n.minutos, 0) * 60))}</p>`;
-        const objs = [...new Set(vs.map((n) => n.objeto).filter(Boolean))];
-        if (objs.length > 1) h += `<p class="dato" style="color:var(--rojo)">${t("Ojo: las carpetas son de objetos distintos ({}).", objs.map(esc).join(", "))}</p>`;
-      }
-      const tipos = [...new Set(P.apilar.carpetas.map((c, i) => (c.trim() && cuentas[i] ? filtroDe(i) : null)).filter(Boolean))];
-      if (tipos.length > 1) {
-        const hayNormal = tipos.includes("normal");
-        const opc = [["", "Automático"], ...(hayNormal ? [["natural", "Color natural reforzado con Hα y OIII"]] : []),
-          ["hoo", "HOO: hidrógeno en rojo, oxígeno en azul verdoso"], ["sho", "SHO: paleta Hubble (dorado y azul)"]];
-        h += `<div class="campo"><label>${t("Filtros distintos: se apila cada uno aparte y se juntan así")}</label>
-          <select data-fp>${opc.map(([v, x]) => `<option value="${v}"${P.apilar.paleta === v ? " selected" : ""}>${t(x)}</option>`).join("")}</select></div>`;
+      h += `<div class="campo"><label>${t("Carpeta de las imágenes")}</label><div class="fila"><input type="text" id="raiz" value="${esc(P.apilar.carpeta)}" placeholder="${t("La del objeto, con todo lo de dentro")}"><button id="elegir-raiz" style="flex:none">${t("Elegir…")}</button></div>
+        <p class="ayuda-curva">${t("Dentro puede haber varias noches, filtros y darks, en subcarpetas: se organizan solos.")}</p></div>`;
+      if (explorando) h += `<p class="dato">${t("Buscando imágenes…")}</p>`;
+      else if (explorado && raiz()) {
+        const os = objetos();
+        if (os.length > 1) {
+          h += `<div class="campo"><label>${t("Objeto")}</label><select data-obj>${os.map((o) => `<option value="${esc(o)}"${o === objetoElegido() ? " selected" : ""}>${esc(o || t("sin nombre"))}</option>`).join("")}</select></div>`;
+        }
+        const gs = gruposDelObjeto();
+        if (!gs.length) h += `<p class="dato" style="color:var(--rojo)">${t("En esa carpeta no hay imágenes sueltas (FIT).")}</p>`;
+        for (const g of gs) {
+          const dark = P.apilar.darks ? "" : g.darks ? (g.sitio_dark ? t("dark de «{}»", esc(g.sitio_dark)) : g.master ? t("con su master dark") : t("con dark")) : t("sin dark");
+          h += `<div class="grupo${usado(g) ? "" : " fuera"}">
+            <label class="marca"><input type="checkbox" data-gu="${esc(g.clave)}"${usado(g) ? " checked" : ""}> <b>${fechaCorta(g.fecha) || t("sin fecha")}</b> · ${g.exposicion ? t("{} imágenes de {} s", `<b>${g.fotos}</b>`, fmt(g.exposicion, 0)) : t("{} imágenes", `<b>${g.fotos}</b>`)} (${duracion(g.minutos * 60)})</label>
+            <div class="fila filtro"><span>${t("Filtro")}</span><select data-gf="${esc(g.clave)}" title="${g.filtro ? t("La imagen dice «{}»", esc(g.filtro)) : t("La imagen no dice qué filtro lleva")}">${FILTROS.map(([v, x]) => `<option value="${v}"${filtroDe(g) === v ? " selected" : ""}>${t(x)}</option>`).join("")}</select></div>
+            <p class="sitio">${esc(g.sitio || t("(la carpeta elegida)"))}${dark ? ` · ${dark}` : ""}</p></div>`;
+        }
+        const us = gs.filter(usado);
+        if (gs.length > 1) h += `<p class="dato">${t("En total: {} imágenes ({})", `<b>${us.reduce((a, g) => a + g.fotos, 0)}</b>`, duracion(us.reduce((a, g) => a + g.minutos, 0) * 60))}</p>`;
+        const tipos = [...new Set(us.map(filtroDe))];
+        if (tipos.length > 1) {
+          const hayNormal = tipos.includes("normal");
+          const opc = [["", "Automático"], ...(hayNormal ? [["natural", "Color natural reforzado con Hα y OIII"]] : []),
+            ["hoo", "HOO: hidrógeno en rojo, oxígeno en azul verdoso"], ["sho", "SHO: paleta Hubble (dorado y azul)"]];
+          h += `<div class="campo"><label>${t("Filtros distintos: se apila cada uno aparte y se juntan así")}</label>
+            <select data-fp>${opc.map(([v, x]) => `<option value="${v}"${P.apilar.paleta === v ? " selected" : ""}>${t(x)}</option>`).join("")}</select></div>`;
+        }
       }
       h += `<div class="campo"><label>${t("Carpeta del dark (opcional)")}</label>
-        <div class="fila"><input type="text" id="carpeta-dark" value="${esc(P.apilar.darks)}" placeholder="${t("Si no, se usa el de la carpeta de arriba")}"><button id="elegir-dark" style="flex:none">${t("Elegir…")}</button>${P.apilar.darks ? `<button id="quitar-dark" style="flex:none" title="${t("No usar esta carpeta")}">×</button>` : ""}</div></div>`;
+        <div class="fila"><input type="text" id="carpeta-dark" value="${esc(P.apilar.darks)}" placeholder="${t("Si no, el que se encuentre dentro")}"><button id="elegir-dark" style="flex:none">${t("Elegir…")}</button>${P.apilar.darks ? `<button id="quitar-dark" style="flex:none" title="${t("No usar esta carpeta")}">×</button>` : ""}</div></div>`;
       if (P.apilar.darks && cuentaDark) {
         h += `<p class="dato">${cuentaDark.darks === 0 ? t("En esa carpeta no hay imágenes de dark") :
           cuentaDark.master ? t("Con su master dark") : cuentaDark.darks === 1 ? t("{} imagen de dark", "<b>1</b>") : t("{} imágenes de dark: se juntarán en una", `<b>${cuentaDark.darks}</b>`)}</p>`;
@@ -429,20 +446,23 @@ function enlazar() {
     if (p === "color") colorPronto();
     else if (AL_MOMENTO.has(p) || (p === "fondo" && P.fondo.metodo === "poli")) previaPronto();
   }));
-  document.querySelectorAll("[data-ci]").forEach((el) => (el.onchange = () => {
-    P.apilar.carpetas[+el.dataset.ci] = el.value.trim(); P.apilar.filtros[+el.dataset.ci] = ""; guardarParams(); contarFotos();
+  const rz = $("raiz");
+  if (rz) rz.onchange = () => { P.apilar.carpeta = rz.value.trim(); P.apilar.fuera = []; P.apilar.filtroGrupo = {}; P.apilar.objeto = ""; guardarParams(); explorarCarpeta(); };
+  const ob = document.querySelector("[data-obj]");
+  if (ob) ob.onchange = () => { P.apilar.objeto = ob.value; guardarParams(); pintar(); };
+  document.querySelectorAll("[data-gu]").forEach((el) => (el.onchange = () => {
+    const k = el.dataset.gu;
+    P.apilar.fuera = P.apilar.fuera.filter((x) => x !== k);
+    if (!el.checked) P.apilar.fuera.push(k);
+    guardarParams(); pintar();
   }));
-  document.querySelectorAll("[data-fi]").forEach((el) => (el.onchange = () => {
-    P.apilar.filtros[+el.dataset.fi] = el.value; sucio.add(0); guardarParams(); pintar();
+  document.querySelectorAll("[data-gf]").forEach((el) => (el.onchange = () => {
+    P.apilar.filtroGrupo[el.dataset.gf] = el.value; sucio.add(0); guardarParams(); pintar();
   }));
   const fp = document.querySelector("[data-fp]");
   if (fp) fp.onchange = () => { P.apilar.paleta = fp.value; sucio.add(0); guardarParams(); };
-  document.querySelectorAll("[data-elegir]").forEach((b) => (b.onclick = () => elegirCarpeta(+b.dataset.elegir)));
-  document.querySelectorAll("[data-quitar]").forEach((b) => (b.onclick = () => {
-    P.apilar.carpetas.splice(+b.dataset.quitar, 1); P.apilar.filtros.splice(+b.dataset.quitar, 1); cuentas.splice(+b.dataset.quitar, 1); guardarParams(); pintar();
-  }));
   const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
-  on("otra-carpeta", () => elegirCarpeta(P.apilar.carpetas.length));
+  on("elegir-raiz", elegirCarpeta);
   on("aplicar", () => aplicar(actual, true));
   on("elegir-dark", elegirDark);
   on("quitar-dark", () => { P.apilar.darks = ""; cuentaDark = null; guardarParams(); pintar(); });
@@ -451,7 +471,7 @@ function enlazar() {
   on("hacer-apilar", hacerApilar);
   on("abrir-fit", () => abrirFit());
   const rf = $("ruta-fit"); if (rf) rf.onchange = () => { const v = rf.value.trim(); if (v) abrirFit(v); };
-  document.querySelectorAll("[data-abrir]").forEach((b) => (b.onclick = () => { const c = carpetas()[0].replace(/[\\/]+$/, ""); abrirFit(c + (c.includes("\\") ? "\\" : "/") + b.dataset.abrir); }));
+  document.querySelectorAll("[data-abrir]").forEach((b) => (b.onclick = () => { const c = raiz().replace(/[\\/]+$/, ""); abrirFit(c + (c.includes("\\") ? "\\" : "/") + b.dataset.abrir); }));
   on("instalar-sn", instalarStarnet);
   document.querySelectorAll("[data-descargar]").forEach((b) => (b.onclick = () => descargarIA(b.dataset.descargar)));
   on("comprobar-sn", async () => { await refrescar(); pintar(); });
@@ -665,26 +685,32 @@ async function siguiente() {
   irA(actual + 1);
 }
 
-async function elegirCarpeta(i) {
-  const r = await T.dialog.open({ directory: true, defaultPath: P.apilar.carpetas[i] || carpetas()[0] || undefined });
+async function elegirCarpeta() {
+  const r = await T.dialog.open({ directory: true, defaultPath: raiz() || undefined });
   if (!r) return;
-  P.apilar.carpetas[i] = r;
-  P.apilar.filtros[i] = ""; // carpeta nueva: el filtro, el que diga su cabecera
-  const quedan = P.apilar.carpetas.map((c, k) => c || k === 0);
-  P.apilar.filtros = P.apilar.carpetas.map((c, k) => P.apilar.filtros[k] || "").filter((f, k) => quedan[k]);
-  P.apilar.carpetas = P.apilar.carpetas.filter((c, k) => quedan[k]);
+  P.apilar.carpeta = r;
+  P.apilar.fuera = [];
+  P.apilar.filtroGrupo = {};
+  P.apilar.objeto = "";
   guardarParams();
-  await contarFotos();
+  await explorarCarpeta();
 }
-async function contarFotos() {
-  cuentas = await Promise.all(P.apilar.carpetas.map(async (c) => {
-    if (!c.trim()) return null;
-    try { return await invoke("contar", { carpeta: c.trim() }); } catch (e) { aviso(e); return null; }
-  }));
+// recorre la carpeta elegida y todo lo de dentro (puede tardar unos segundos si hay muchas imágenes)
+let explorarN = 0;
+async function explorarCarpeta() {
+  const n = ++explorarN;
+  explorado = null;
+  if (!raiz()) { pintar(); return; }
+  explorando = true;
   pintar();
+  try {
+    const r = await invoke("explorar", { carpeta: raiz() });
+    if (n === explorarN) explorado = r;
+  } catch (e) { if (n === explorarN) aviso(e); }
+  if (n === explorarN) { explorando = false; pintar(); }
 }
 async function elegirDark() {
-  const r = await T.dialog.open({ directory: true, defaultPath: P.apilar.darks || carpetas()[0] || undefined });
+  const r = await T.dialog.open({ directory: true, defaultPath: P.apilar.darks || raiz() || undefined });
   if (r) { P.apilar.darks = r; guardarParams(); await contarDark(); }
 }
 async function contarDark() {
@@ -695,10 +721,14 @@ async function contarDark() {
   pintar();
 }
 async function hacerApilar() {
-  if (!carpetas().length) { aviso("Elige primero la carpeta de las imágenes sueltas."); return; }
+  if (!raiz()) { aviso("Elige primero la carpeta de las imágenes sueltas."); return; }
+  const gs = gruposDelObjeto().filter(usado);
+  if (explorado && !gs.length) { aviso("Marca al menos un grupo de imágenes."); return; }
   esperar(true, "Preparando…");
   try {
-    const r = await invoke("apilar", { carpetas: conFiltro().map((x) => x[0]), filtros: conFiltro().map((x) => x[1]), paleta: P.apilar.paleta || null, darks: P.apilar.darks || null, exigencia: P.apilar.exigencia });
+    const filtro_grupo = {};
+    for (const g of gs) filtro_grupo[g.clave] = filtroDe(g);
+    const r = await invoke("apilar", { raiz: raiz(), objeto: objetoElegido() || null, fuera: P.apilar.fuera, filtro_grupo, paleta: P.apilar.paleta || null, darks: P.apilar.darks || null, exigencia: P.apilar.exigencia });
     fueHecho = new Set();
     await refrescar();
     mostrar(r.vista);
@@ -707,7 +737,7 @@ async function hacerApilar() {
   } catch (e) { aviso(e); } finally { esperar(false); pintar(); }
 }
 async function abrirFit(ruta) {
-  const r = typeof ruta === "string" ? ruta : await T.dialog.open({ filters: [{ name: "FIT", extensions: ["fit", "fits", "fts"] }], defaultPath: P.apilar.fit || carpetas()[0] || undefined });
+  const r = typeof ruta === "string" ? ruta : await T.dialog.open({ filters: [{ name: "FIT", extensions: ["fit", "fits", "fts"] }], defaultPath: P.apilar.fit || raiz() || undefined });
   if (!r) return;
   P.apilar.origen = "fit";
   P.apilar.fit = r;
@@ -761,7 +791,7 @@ async function empezarDeNuevo() {
   guardados = null;
   vistaActual = null;
   antesGuardado = null;
-  cuentas = [];
+  explorado = null;
   cuentaDark = null;
   salirDetalle();
   foto.removeAttribute("src");
@@ -823,7 +853,7 @@ $("idioma").onchange = (e) => {
   await elegirIdioma();
   textosFijos();
   await refrescar();
-  cuentas = await Promise.all(P.apilar.carpetas.map(async (c) => { try { return c.trim() ? await invoke("contar", { carpeta: c.trim() }) : null; } catch (x) { return null; } }));
+  explorarCarpeta(); // sin esperar: puede tardar si la carpeta tiene muchas imágenes
   if (P.apilar.darks) { try { cuentaDark = await invoke("contar_darks", { carpeta: P.apilar.darks }); } catch (x) {} }
   // si la ventana se recarga a mitad del trabajo, seguir en el mismo paso
   const g = +sessionStorage.getItem("astro-paso") || 0;

@@ -4,7 +4,13 @@ use astro_lib::{apilar, fits};
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let op = apilar::Opciones { carpetas: a[1].split(';').map(String::from).collect(), filtros: std::env::var("FILTROS").map(|s| s.split(';').map(String::from).collect()).unwrap_or_default(),
+    if std::env::var("EXPLORAR").is_ok() {
+        let (g, ap) = apilar::explorar(std::path::Path::new(&a[1])).unwrap();
+        for g in g { eprintln!("[{}] {} imágenes · filtro «{}» · {} s · {} · darks {} {:?}", g.sitio, g.luces.len(), g.filtro, g.exposicion, g.fecha, g.darks.len(), g.sitio_dark); }
+        eprintln!("apilados {:?}", ap);
+        return;
+    }
+    let op = apilar::Opciones { raiz: std::env::var("RAIZ").ok(), objeto: std::env::var("OBJETO").ok(), fuera: Vec::new(), filtro_grupo: Default::default(), carpetas: a[1].split(';').map(String::from).collect(), filtros: std::env::var("FILTROS").map(|s| s.split(';').map(String::from).collect()).unwrap_or_default(),
         paleta: std::env::var("PALETA").unwrap_or_default(),
         darks: std::env::var("DARKS").ok(), exigencia: a.get(3).cloned().unwrap_or("normal".into()), kappa: 3.0 };
     let parar = AtomicBool::new(false);

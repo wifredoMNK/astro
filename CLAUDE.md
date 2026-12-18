@@ -24,6 +24,10 @@ Rust + Tauri 2; la pantalla es HTML/JS plano en `ui/`. Investigación previa: [d
 - **Idiomas** (0.3.0, 18/12/2026): es, en, fr, it, de. Los textos, en `ui/idiomas.js` (la clave es el texto en español);
   lo que dice Rust sale en español y la pantalla lo traduce con `tr()`, así que un mensaje nuevo de Rust se añade
   también allí. Un solo instalador NSIS con los cinco idiomas, que apunta el elegido en `idioma.txt` (`instalador.nsh`).
+- **Una sola carpeta** (18/12/2026, sustituye a «una carpeta por noche»): se elige la del objeto y `apilar::explorar`
+  la recorre entera y lo organiza solo: grupos por subcarpeta, noche (`DATE-OBS` antes del mediodía = noche anterior),
+  filtro y exposición; el dark de cada grupo, el de su carpeta o el de la carpeta más cercana con su misma exposición;
+  `suspect_subs` se salta; si hay varios objetos, se elige uno. Apilar o abrir un FIT apilado, nunca las dos cosas.
 - **Carpeta del dark opcional** (18/12/2026): si se elige, manda sobre el master dark de la carpeta de imágenes;
   varias imágenes de dark sueltas se juntan en una.
 

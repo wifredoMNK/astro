@@ -6,6 +6,15 @@ No tocar nada hasta que se diga que se empiece. Ni instaladores nuevos hasta que
 
 Nada por ahora.
 
+## Hechos después de la 0.3.0 (18/12/2026, sin instalador todavía)
+
+- Color con **temperatura y tinte** en vez de rojo, verde y azul; «Quitar tono verde» solo en Color.
+- Nitidez sobre el brillo (las estrellas ya no salen azules) y a la escala que espera la IA; aviso de que se ve a tamaño
+  real. «Galaxia o nebulosa» apenas cambia estas imágenes (medido).
+- Estrellas: StarNet2 se pasa al entrar en el paso, «Parar» al momento y pide antes el Estirado.
+- «Antes» y «Original» también a tamaño real. «Empezar de nuevo» lo deja como al abrir.
+- Apilar: **una sola carpeta** que se organiza sola (noches, filtros, darks), u **abrir un FIT apilado**.
+
 ## Hechos en la 0.3.0 (18/12/2026)
 
 - **Idiomas**: español, inglés, francés, italiano y alemán. Un solo instalador que se pone en el idioma de Windows (o

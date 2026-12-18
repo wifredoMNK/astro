@@ -27,7 +27,20 @@ pub struct Progreso {
 #[derive(Clone, Deserialize)]
 pub struct Opciones {
     /// Una carpeta por sesión (noches distintas del mismo objeto).
+    #[serde(default)]
     pub carpetas: Vec<String>,
+    /// O una sola carpeta con todo dentro (noches, filtros, darks…): se organiza sola (`explorar`).
+    #[serde(default)]
+    pub raiz: Option<String>,
+    /// Con `raiz`: el objeto que se apila (si dentro hay varios) …
+    #[serde(default)]
+    pub objeto: Option<String>,
+    /// … los grupos que se dejan fuera (por su `clave`) …
+    #[serde(default)]
+    pub fuera: Vec<String>,
+    /// … y el filtro elegido a mano para un grupo (clave → "normal", "doble"…).
+    #[serde(default)]
+    pub filtro_grupo: std::collections::HashMap<String, String>,
     /// Carpeta aparte con el dark (opcional): un master dark o varias imágenes de dark sueltas.
     #[serde(default)]
     pub darks: Option<String>,
@@ -175,6 +188,164 @@ pub fn listar_darks(carpeta: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(v)
 }
 
+/// Imágenes sueltas de la carpeta elegida que van juntas: las de una misma subcarpeta, filtro y exposición.
+pub struct Grupo {
+    /// subcarpeta, relativa a la elegida («» si es ella misma)
+    pub sitio: String,
+    pub luces: Vec<PathBuf>,
+    /// el dark que le toca: los de su misma carpeta o, si no, los de otra con la misma exposición
+    pub darks: Vec<PathBuf>,
+    pub sitio_dark: Option<String>,
+    pub filtro: String,
+    pub exposicion: f64,
+    pub objeto: String,
+    /// la noche (la fecha de la tarde en que empezó)
+    pub fecha: String,
+}
+
+impl Grupo {
+    pub fn clave(&self) -> String {
+        format!("{}|{}|{}|{}", self.sitio, self.fecha, self.filtro, self.exposicion)
+    }
+}
+
+/// La noche de una fecha y hora (DATE-OBS, en hora universal): antes del mediodía cuenta como la noche anterior.
+fn noche(fecha_hora: &str) -> String {
+    let d: String = fecha_hora.chars().take(10).collect();
+    let hora: u32 = fecha_hora.get(11..13).and_then(|h| h.parse().ok()).unwrap_or(12);
+    let p: Vec<i32> = d.split('-').filter_map(|x| x.parse().ok()).collect();
+    if p.len() != 3 || hora >= 12 {
+        return d;
+    }
+    let (mut a, mut m, mut dia) = (p[0], p[1], p[2] - 1);
+    if dia == 0 {
+        m -= 1;
+        if m == 0 {
+            m = 12;
+            a -= 1;
+        }
+        let bisiesto = (a % 4 == 0 && a % 100 != 0) || a % 400 == 0;
+        dia = [31, if bisiesto { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][(m - 1) as usize];
+    }
+    format!("{a:04}-{m:02}-{dia:02}")
+}
+
+struct Ficha {
+    ruta: PathBuf,
+    carpeta: PathBuf,
+    ancho: usize,
+    exp: f64,
+    filtro: String,
+    objeto: String,
+    fecha: String,
+}
+
+/// Recorre la carpeta elegida y todo lo que hay dentro (hasta 6 niveles) y lo organiza solo: imágenes sueltas
+/// por subcarpeta, filtro y exposición, cada grupo con su dark. Devuelve también los apilados ya hechos.
+pub fn explorar(raiz: &Path) -> Result<(Vec<Grupo>, Vec<String>), String> {
+    if !raiz.is_dir() {
+        return Err(format!("No existe la carpeta {}", raiz.display()));
+    }
+    let mut luces: Vec<Ficha> = Vec::new();
+    let mut darks: Vec<Ficha> = Vec::new();
+    let mut apilados: Vec<String> = Vec::new();
+    let mut pendientes = vec![(raiz.to_path_buf(), 0usize)];
+    while let Some((dir, nivel)) = pendientes.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let carpeta_de_darks = dir.file_name().map_or(false, |n| n.to_string_lossy().to_lowercase().contains("dark"));
+        for e in rd.flatten() {
+            let p = e.path();
+            let nombre = e.file_name().to_string_lossy().to_lowercase();
+            if p.is_dir() {
+                // «suspect_subs»: las que la cámara aparta por dudosas
+                if nivel < 6 && !nombre.starts_with('.') && !nombre.contains("suspect") {
+                    pendientes.push((p, nivel + 1));
+                }
+                continue;
+            }
+            if !es_fit(&p) {
+                continue;
+            }
+            if nombre.starts_with("apilado") {
+                apilados.push(p.strip_prefix(raiz).unwrap_or(&p).display().to_string());
+                continue;
+            }
+            if nombre.starts_with("stacked") || nombre.contains("wizardstack") {
+                continue;
+            }
+            let Ok((cab, _, _)) = fits::leer_cabecera(&p) else { continue };
+            if cab.get("NAXIS").map(|s| s.as_str()) != Some("2") {
+                continue;
+            }
+            let tipo = cab.get("IMAGETYP").map(|s| s.to_lowercase()).unwrap_or_default();
+            let num = |k: &str| cab.get(k).and_then(|v| v.parse::<f64>().ok());
+            let f = Ficha {
+                ruta: p.clone(),
+                carpeta: dir.clone(),
+                ancho: num("NAXIS1").unwrap_or(0.0) as usize,
+                exp: num("EXPTIME").or(num("EXPOSURE")).unwrap_or(0.0),
+                filtro: cab.get("FILTER").cloned().unwrap_or_default(),
+                objeto: cab.get("OBJECT").cloned().unwrap_or_default(),
+                fecha: cab.get("DATE-OBS").map(|d| noche(d)).unwrap_or_default(),
+            };
+            let es_dark = tipo.contains("dark") || nombre.starts_with("masterdark") || (tipo.is_empty() && (carpeta_de_darks || nombre.contains("dark")));
+            if es_dark {
+                darks.push(f);
+            } else if tipo.is_empty() || tipo.contains("light") {
+                luces.push(f);
+            }
+            // flats y bias: de momento no se usan
+        }
+    }
+    // grupos: misma carpeta, filtro y exposición
+    let mut grupos: Vec<Grupo> = Vec::new();
+    luces.sort_by(|a, b| a.ruta.cmp(&b.ruta));
+    for f in &luces {
+        let sitio = f.carpeta.strip_prefix(raiz).unwrap_or(&f.carpeta).display().to_string();
+        match grupos.iter_mut().find(|g| g.sitio == sitio && g.fecha == f.fecha && g.filtro == f.filtro && (g.exposicion - f.exp).abs() < 0.01) {
+            Some(g) => g.luces.push(f.ruta.clone()),
+            None => grupos.push(Grupo {
+                sitio,
+                luces: vec![f.ruta.clone()],
+                darks: Vec::new(),
+                sitio_dark: None,
+                filtro: f.filtro.clone(),
+                exposicion: f.exp,
+                objeto: f.objeto.clone(),
+                fecha: f.fecha.clone(),
+            }),
+        }
+    }
+    // el dark de cada grupo: los de su carpeta; si no, los de la carpeta más cercana con la misma exposición y tamaño
+    for g in grupos.iter_mut() {
+        let carpeta = g.luces[0].parent().unwrap().to_path_buf();
+        let ancho = luces.iter().find(|f| f.ruta == g.luces[0]).map(|f| f.ancho).unwrap_or(0);
+        let aqui: Vec<&Ficha> = darks.iter().filter(|d| d.carpeta == carpeta && d.ancho == ancho).collect();
+        let elegidos: Vec<&Ficha> = if !aqui.is_empty() {
+            aqui
+        } else {
+            let validos: Vec<&Ficha> = darks.iter().filter(|d| d.ancho == ancho && (d.exp - g.exposicion).abs() < 0.5).collect();
+            let comun = |d: &Ficha| d.carpeta.components().zip(carpeta.components()).take_while(|(a, b)| a == b).count();
+            match validos.iter().map(|d| comun(d)).max() {
+                Some(m) => {
+                    let sitio = validos.iter().find(|d| comun(d) == m).unwrap().carpeta.clone();
+                    validos.into_iter().filter(|d| d.carpeta == sitio).collect()
+                }
+                None => Vec::new(),
+            }
+        };
+        if let Some(d) = elegidos.first() {
+            if d.carpeta != carpeta {
+                g.sitio_dark = Some(d.carpeta.strip_prefix(raiz).unwrap_or(&d.carpeta).display().to_string());
+            }
+        }
+        g.darks = elegidos.into_iter().map(|d| d.ruta.clone()).collect();
+    }
+    grupos.sort_by(|a, b| a.fecha.cmp(&b.fecha).then(a.sitio.cmp(&b.sitio)).then(a.filtro.cmp(&b.filtro)));
+    apilados.sort();
+    Ok((grupos, apilados))
+}
+
 fn ancho_de(p: &Path) -> Option<usize> {
     fits::leer_cabecera(p).ok().and_then(|(c, _, _)| c.get("NAXIS1").and_then(|v| v.parse().ok()))
 }
@@ -273,17 +444,37 @@ struct Sesion {
 
 pub fn apilar(op: &Opciones, avisar: &(dyn Fn(Progreso) + Sync), parar: &AtomicBool) -> Result<Resultado, String> {
     let t0 = Instant::now();
-    let carpetas: Vec<PathBuf> = op.carpetas.iter().map(|c| c.trim()).filter(|c| !c.is_empty()).map(PathBuf::from).collect();
-    if carpetas.is_empty() {
-        return Err("Elige al menos una carpeta de imágenes sueltas.".into());
-    }
     let mut listas = Vec::new();
-    for c in &carpetas {
-        let (luces, darks) = listar(c)?;
-        if luces.is_empty() {
-            return Err(format!("En la carpeta {} no hay imágenes sueltas (FIT).", c.display()));
+    let mut sitios: Vec<String> = Vec::new();
+    let mut filtros_raiz: Vec<String> = Vec::new();
+    match op.raiz.as_deref().map(|r| r.trim()).filter(|r| !r.is_empty()) {
+        Some(r) => {
+            let (grupos, _) = explorar(Path::new(r))?;
+            let obj = op.objeto.as_deref().unwrap_or("");
+            let grupos: Vec<Grupo> = grupos.into_iter().filter(|g| (obj.is_empty() || g.objeto == obj) && !op.fuera.contains(&g.clave())).collect();
+            if grupos.is_empty() {
+                return Err("En esa carpeta no hay imágenes sueltas (FIT).".into());
+            }
+            for g in grupos {
+                sitios.push(if g.sitio.is_empty() { r.to_string() } else { g.sitio.clone() });
+                filtros_raiz.push(op.filtro_grupo.get(&g.clave()).cloned().unwrap_or_default());
+                listas.push((g.luces, g.darks));
+            }
         }
-        listas.push((luces, darks));
+        None => {
+            let carpetas: Vec<PathBuf> = op.carpetas.iter().map(|c| c.trim()).filter(|c| !c.is_empty()).map(PathBuf::from).collect();
+            if carpetas.is_empty() {
+                return Err("Elige al menos una carpeta de imágenes sueltas.".into());
+            }
+            for c in &carpetas {
+                let (luces, darks) = listar(c)?;
+                if luces.is_empty() {
+                    return Err(format!("En la carpeta {} no hay imágenes sueltas (FIT).", c.display()));
+                }
+                listas.push((luces, darks));
+                sitios.push(c.display().to_string());
+            }
+        }
     }
     if listas.iter().map(|l| l.0.len()).sum::<usize>() < 2 {
         return Err("Hacen falta al menos dos imágenes sueltas (FIT) para apilar.".into());
@@ -307,12 +498,12 @@ pub fn apilar(op: &Opciones, avisar: &(dyn Fn(Progreso) + Sync), parar: &AtomicB
         let f = fits::leer_cabecera(&luces[0])?.0;
         let dim = |k: &str| f.get(k).and_then(|v| v.parse::<usize>().ok());
         if dim("NAXIS1") != Some(w) || dim("NAXIS2") != Some(h) {
-            return Err(format!("Las imágenes de {} son de otro tamaño que las de la primera carpeta.", carpetas[i].display()));
+            return Err(format!("Las imágenes de {} son de otro tamaño que las de la primera carpeta.", sitios[i]));
         }
         let num = |k: &str| f.get(k).and_then(|v| v.parse::<f64>().ok());
         let temp = num("CCD-TEMP").unwrap_or(0.0);
         let exp = num("EXPTIME").or(num("EXPOSURE")).unwrap_or(exposicion as f64) as f32;
-        let filtro = match op.filtros.get(i).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        let filtro = match (if op.raiz.is_some() { filtros_raiz.get(i) } else { op.filtros.get(i) }).map(|s| s.trim()).filter(|s| !s.is_empty()) {
             Some(s) => s.to_string(),
             None => tipo_de_filtro(f.get("FILTER").map(|s| s.as_str()).unwrap_or("")).to_string(),
         };

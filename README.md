@@ -7,8 +7,9 @@ FIT), en el propio ordenador, sin subir nada a Internet. Windows (ARM64 y x64); 
 
 Diez pasos, uno detrás de otro, con **Atrás / Siguiente**:
 
-1. **Apilar** las imágenes sueltas de una o varias noches, cada una con su dark: mide cada imagen, descarta las
-   malas, las alinea por las estrellas y las suma apartando satélites y aviones.
+1. **Apilar**: eliges **una sola carpeta**, la del objeto, y Astro busca dentro (también en subcarpetas) todas las
+   noches, filtros y darks y los organiza solo; cada grupo se puede quitar o cambiarle el filtro. Mide cada imagen,
+   descarta las malas, las alinea por las estrellas y las suma apartando satélites y aviones. O abres un FIT ya apilado.
    **Filtros distintos** (por ejemplo, una noche con filtro normal y otra con uno de doble banda, o con filtros de
    Hα, OIII y SII): Astro lee el filtro de cada imagen (o lo eliges tú), apila cada filtro aparte, los alinea entre
    sí y los junta en una imagen en color: **color natural reforzado** con el hidrógeno y el oxígeno, **HOO** o la
