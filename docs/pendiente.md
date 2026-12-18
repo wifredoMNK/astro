@@ -6,7 +6,7 @@ No tocar nada hasta que se diga que se empiece. Ni instaladores nuevos hasta que
 
 Nada por ahora.
 
-## Hechos después de la 0.3.0 (18/12/2026, sin instalador todavía)
+## Hechos en la 0.4.0 (18/12/2026)
 
 - Color con **temperatura y tinte** en vez de rojo, verde y azul; «Quitar tono verde» solo en Color.
 - Nitidez sobre el brillo (las estrellas ya no salen azules) y a la escala que espera la IA; aviso de que se ve a tamaño

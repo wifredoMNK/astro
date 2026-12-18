@@ -1,6 +1,6 @@
 [package]
 name = "astro"
-version = "0.3.0"
+version = "0.4.0"
 description = "Apilado y procesado de imágenes de telescopio"
 license = "MIT"
 edition = "2021"
