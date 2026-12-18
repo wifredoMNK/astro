@@ -14,7 +14,14 @@ Diez pasos, uno detrás de otro, con **Atrás / Siguiente**:
    sí y los junta en una imagen en color: **color natural reforzado** con el hidrógeno y el oxígeno, **HOO** o la
    paleta **Hubble (SHO)**.
 2. **Recortar bordes** · 3. **Quitar degradados** · 4. **Color** · 5. **Nitidez** · 6. **Quitar ruido** ·
-   7. **Aclarar** · 8. **Estrellas** (más pequeñas o fuera) · 9. **Retoque final** · 10. **Guardar** (JPG, TIFF, PNG, FIT).
+   7. **Estirado** · 8. **Estrellas** (más pequeñas o fuera) · 9. **Retoque final** (brillo, contraste, saturación,
+   tono verde y **curvas**: la del conjunto RGB y una para cada color) · 10. **Guardar** (JPG, TIFF, PNG, FIT).
+
+**Idiomas:** español, inglés, francés, italiano y alemán. El instalador se pone en el idioma de Windows (o el que
+elijas al instalar) y dentro del programa se cambia cuando quieras, debajo de «Empezar de nuevo».
+
+*English:* Astro stacks and enhances telescope images (FIT). Available in English, French, Italian, German and
+Spanish: the installer uses your Windows language, and you can switch it inside the program.
 
 ## Inteligencia artificial
 

@@ -5,13 +5,13 @@ const $ = (id) => document.getElementById(id);
 
 // ---------------------------------------------------------------- pasos
 const PASOS = [
-  { id: "apilar", nombre: "Apilar", ayuda: "Junta todas las imágenes de la noche en una sola, mucho más limpia." },
+  { id: "apilar", nombre: "Apilar", ayuda: "" },
   { id: "recortar", nombre: "Recortar bordes", ayuda: "Quita los bordes a los que llegan pocas imágenes (el telescopio mueve un poco el encuadre)." },
   { id: "fondo", nombre: "Quitar degradados", ayuda: "Quita la luz de las farolas o la Luna y el oscurecimiento de las esquinas." },
   { id: "color", nombre: "Color", ayuda: "Deja el cielo neutro y las estrellas con su color de verdad." },
   { id: "nitidez", nombre: "Nitidez (IA)", ayuda: "Afina estrellas y detalles con la IA de GraXpert. Opcional: tarda un rato." },
   { id: "ruido", nombre: "Quitar ruido (IA)", ayuda: "Quita el grano con la IA de GraXpert. Tarda unos minutos." },
-  { id: "estirar", nombre: "Aclarar", ayuda: "Saca a la luz lo que está oscuro sin quemar el centro de la galaxia." },
+  { id: "estirar", nombre: "Estirado", ayuda: "Saca a la luz lo que está oscuro sin quemar el centro de la galaxia." },
   { id: "estrellas", nombre: "Estrellas", ayuda: "Hace las estrellas más pequeñas o las quita, con StarNet2." },
   { id: "ajustes", nombre: "Retoque final", ayuda: "Brillo, contraste, saturación y quitar el tono verde." },
   { id: "exportar", nombre: "Guardar", ayuda: "Guarda el resultado en JPG, TIFF o FIT." },
@@ -29,7 +29,8 @@ const P = {
   ruido: { activo: true, fuerza: 0.5 },
   estirar: { fuerza: 0, fondo: 0.2, negro: 2.8, nucleo: 0.5 },
   estrellas: { modo: "reducir", tamano: 1, intensidad: 0.8 },
-  ajustes: { negro: 0, brillo: 0, contraste: 0.1, saturacion: 1.3, verde: 0.3 },
+  ajustes: { negro: 0, brillo: 0, contraste: 0.1, saturacion: 1.3, verde: 0.3,
+    curvas: { rgb: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] } },
   exportar: { carpeta: "", nombre: "", formatos: ["jpg", "tif", "fit"], capas: false },
 };
 
@@ -63,7 +64,7 @@ let ocupado = false;
 let vistaActual = null; // {imagen, ancho, alto}
 
 // ---------------------------------------------------------------- utilidades
-const fmt = (v, d = 2) => Number(v).toLocaleString("es-ES", { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt = (v, d = 2) => Number(v).toLocaleString(LOCALES[IDIOMA], { minimumFractionDigits: d, maximumFractionDigits: d });
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 function duracion(seg) {
   seg = Math.round(seg);
@@ -74,7 +75,7 @@ function duracion(seg) {
 }
 function aviso(txt, bien = false) {
   const a = $("aviso");
-  a.textContent = String(txt);
+  a.textContent = tr(txt);
   a.className = "aviso" + (bien ? " bien" : "");
   a.hidden = false;
   clearTimeout(aviso.t);
@@ -97,7 +98,7 @@ let inicio = 0;
 function esperar(si, fase = "Trabajando…") {
   ocupado = si;
   $("espera").hidden = !si;
-  $("fase").textContent = fase;
+  $("fase").textContent = tr(fase);
   $("barra").style.width = "0";
   $("cuenta").textContent = "";
   inicio = Date.now();
@@ -111,12 +112,12 @@ T.event.listen("progreso", async (e) => {
     return;
   }
   if (!ocupado) { fantasma = true; esperar(true, p.fase); }
-  $("fase").textContent = p.fase;
+  $("fase").textContent = tr(p.fase);
   const f = p.total ? p.hecho / p.total : 0;
   $("barra").style.width = `${Math.round(f * 100)}%`;
   const seg = (Date.now() - inicio) / 1000;
-  let txt = p.total > 1 ? `${p.hecho} de ${p.total}${p.fase.startsWith("Descargando") ? " MB" : ""}` : "";
-  if (f > 0.05 && f < 1) txt += ` · quedan unos ${duracion((seg / f) * (1 - f))}`;
+  let txt = p.total > 1 ? t("{} de {}", p.hecho, p.total) + (p.fase.startsWith("Descargando") ? " MB" : "") : "";
+  if (f > 0.05 && f < 1) txt += t(" · quedan unos {}", duracion((seg / f) * (1 - f)));
   $("cuenta").textContent = txt;
 });
 $("parar").onclick = () => invoke("parar");
@@ -219,21 +220,21 @@ visor.addEventListener("pointerup", async (e) => {
 function deslizador(paso, k, rotulo, min, max, salto, dec = 2) {
   const v = P[paso][k];
   const reini = DEF[paso] && DEF[paso][k] !== undefined
-    ? `<button class="reini" data-reini="${paso}.${k}" title="Volver al valor de partida (${fmt(DEF[paso][k], dec)})">↺</button>` : "";
-  return `<div class="campo"><label>${rotulo}<span class="valor"><output data-o="${k}">${fmt(v, dec)}</output>${reini}</span></label>
+    ? `<button class="reini" data-reini="${paso}.${k}" title="${t("Volver al valor de partida ({})", fmt(DEF[paso][k], dec))}">↺</button>` : "";
+  return `<div class="campo"><label>${t(rotulo)}<span class="valor"><output data-o="${k}">${fmt(v, dec)}</output>${reini}</span></label>
     <input type="range" data-p="${paso}" data-k="${k}" data-dec="${dec}" min="${min}" max="${max}" step="${salto}" value="${v}"></div>`;
 }
 function radios(paso, k, lista) {
-  return `<div class="opciones">${lista.map(([v, t]) => `<label><input type="radio" name="${paso}-${k}" data-p="${paso}" data-k="${k}" value="${v}" ${P[paso][k] === v ? "checked" : ""}> ${t}</label>`).join("")}</div>`;
+  return `<div class="opciones">${lista.map(([v, t]) => `<label><input type="radio" name="${paso}-${k}" data-p="${paso}" data-k="${k}" value="${v}" ${P[paso][k] === v ? "checked" : ""}> ${window.t(t)}</label>`).join("")}</div>`;
 }
 function marca(paso, k, rotulo) {
-  return `<label class="marca"><input type="checkbox" data-p="${paso}" data-k="${k}" ${P[paso][k] ? "checked" : ""}> ${rotulo}</label>`;
+  return `<label class="marca"><input type="checkbox" data-p="${paso}" data-k="${k}" ${P[paso][k] ? "checked" : ""}> ${t(rotulo)}</label>`;
 }
 const NOMBRE_IA = { fondo: "quitar degradados", ruido: "quitar ruido", nitidez_objeto: "nitidez de galaxias y nebulosas", nitidez_estrellas: "nitidez de estrellas" };
 function falta(...modelos) {
   return modelos.filter((m) => !(est.modelos && est.modelos[m])).map((m) =>
-    `<p class="dato">Falta la IA de ${NOMBRE_IA[m]} (de GraXpert). Se descarga una sola vez.</p>
-     <div class="botones"><button class="principal" data-descargar="${m}">Descargar (${fmt(((est.megas || {})[m] || 0), 0)} MB)</button></div>`).join("");
+    `<p class="dato">${t("Falta la IA de {} (de GraXpert). Se descarga una sola vez.", t(NOMBRE_IA[m]))}</p>
+     <div class="botones"><button class="principal" data-descargar="${m}">${t("Descargar ({} MB)", fmt(((est.megas || {})[m] || 0), 0))}</button></div>`).join("");
 }
 
 function cuerpo(id) {
@@ -241,57 +242,57 @@ function cuerpo(id) {
   switch (id) {
     case "apilar": {
       const cs = P.apilar.carpetas;
-      let h = `<div class="rotulo-campo">${cs.length > 1 ? "Carpetas con las imágenes sueltas (una por noche)" : "Carpeta con las imágenes sueltas"}</div>`;
+      let h = `<div class="rotulo-campo">${cs.length > 1 ? t("Carpetas con las imágenes sueltas (una por noche)") : t("Carpeta con las imágenes sueltas")}</div>`;
       cs.forEach((c, i) => {
         const n = cuentas[i];
-        h += `<div class="campo"><div class="fila"><input type="text" data-ci="${i}" value="${esc(c)}" placeholder="Carpeta de las imágenes sueltas"><button data-elegir="${i}" style="flex:none">Elegir…</button>${cs.length > 1 ? `<button data-quitar="${i}" style="flex:none" title="Quitar esta carpeta">×</button>` : ""}</div>`;
-        if (n) h += `<p class="dato"><b>${n.fotos}</b> imágenes${n.exposicion ? ` de ${fmt(n.exposicion, 0)} s` : ""} (${duracion(n.minutos * 60)})` +
-          `${P.apilar.darks ? "" : ` · ${n.darks ? "con dark" : "sin dark"}`}${n.objeto ? ` · <b>${esc(n.objeto)}</b>` : ""}</p>` +
-          `<div class="fila filtro"><span>Filtro</span><select data-fi="${i}" title="${n.filtro ? `La imagen dice «${esc(n.filtro)}»` : "La imagen no dice qué filtro lleva"}">${FILTROS.map(([v, t]) => `<option value="${v}"${filtroDe(i) === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>`;
+        h += `<div class="campo"><div class="fila"><input type="text" data-ci="${i}" value="${esc(c)}" placeholder="${t("Carpeta de las imágenes sueltas")}"><button data-elegir="${i}" style="flex:none">${t("Elegir…")}</button>${cs.length > 1 ? `<button data-quitar="${i}" style="flex:none" title="${t("Quitar esta carpeta")}">×</button>` : ""}</div>`;
+        if (n) h += `<p class="dato">${n.exposicion ? t("{} imágenes de {} s", `<b>${n.fotos}</b>`, fmt(n.exposicion, 0)) : t("{} imágenes", `<b>${n.fotos}</b>`)} (${duracion(n.minutos * 60)})` +
+          `${P.apilar.darks ? "" : ` · ${n.darks ? t("con dark") : t("sin dark")}`}${n.objeto ? ` · <b>${esc(n.objeto)}</b>` : ""}</p>` +
+          `<div class="fila filtro"><span>${t("Filtro")}</span><select data-fi="${i}" title="${n.filtro ? t("La imagen dice «{}»", esc(n.filtro)) : t("La imagen no dice qué filtro lleva")}">${FILTROS.map(([v, x]) => `<option value="${v}"${filtroDe(i) === v ? " selected" : ""}>${t(x)}</option>`).join("")}</select></div>`;
         h += `</div>`;
       });
-      h += `<div class="botones"><button id="otra-carpeta">+ Añadir otra noche</button></div>`;
+      h += `<div class="botones"><button id="otra-carpeta">${t("+ Añadir otra noche")}</button></div>`;
       const vs = cuentas.filter(Boolean);
       if (vs.length > 1) {
-        h += `<p class="dato">En total: <b>${vs.reduce((a, n) => a + n.fotos, 0)}</b> imágenes (${duracion(vs.reduce((a, n) => a + n.minutos, 0) * 60)})</p>`;
+        h += `<p class="dato">${t("En total: {} imágenes ({})", `<b>${vs.reduce((a, n) => a + n.fotos, 0)}</b>`, duracion(vs.reduce((a, n) => a + n.minutos, 0) * 60))}</p>`;
         const objs = [...new Set(vs.map((n) => n.objeto).filter(Boolean))];
-        if (objs.length > 1) h += `<p class="dato" style="color:var(--rojo)">Ojo: las carpetas son de objetos distintos (${objs.map(esc).join(", ")}).</p>`;
+        if (objs.length > 1) h += `<p class="dato" style="color:var(--rojo)">${t("Ojo: las carpetas son de objetos distintos ({}).", objs.map(esc).join(", "))}</p>`;
       }
       const tipos = [...new Set(P.apilar.carpetas.map((c, i) => (c.trim() && cuentas[i] ? filtroDe(i) : null)).filter(Boolean))];
       if (tipos.length > 1) {
         const hayNormal = tipos.includes("normal");
         const opc = [["", "Automático"], ...(hayNormal ? [["natural", "Color natural reforzado con Hα y OIII"]] : []),
           ["hoo", "HOO: hidrógeno en rojo, oxígeno en azul verdoso"], ["sho", "SHO: paleta Hubble (dorado y azul)"]];
-        h += `<div class="campo"><label>Filtros distintos: se apila cada uno aparte y se juntan así</label>
-          <select data-fp>${opc.map(([v, t]) => `<option value="${v}"${P.apilar.paleta === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>`;
+        h += `<div class="campo"><label>${t("Filtros distintos: se apila cada uno aparte y se juntan así")}</label>
+          <select data-fp>${opc.map(([v, x]) => `<option value="${v}"${P.apilar.paleta === v ? " selected" : ""}>${t(x)}</option>`).join("")}</select></div>`;
       }
       const c0 = cuentas[0];
       if (c0 && c0.apilados && c0.apilados.length) {
-        h += `<p class="dato">Ya apiladas antes: ${c0.apilados.map((n) => `<button class="enlace" data-abrir="${esc(n)}" title="Abrir sin volver a apilar">${esc(n)}</button>`).join(" ")}</p>`;
+        h += `<p class="dato">${t("Ya apiladas antes: {}", c0.apilados.map((n) => `<button class="enlace" data-abrir="${esc(n)}" title="${t("Abrir sin volver a apilar")}">${esc(n)}</button>`).join(" "))}</p>`;
       }
-      h += `<div class="campo"><label>Carpeta del dark (opcional)</label>
-        <div class="fila"><input type="text" id="carpeta-dark" value="${esc(P.apilar.darks)}" placeholder="Si no, se usa el de la carpeta de arriba"><button id="elegir-dark" style="flex:none">Elegir…</button>${P.apilar.darks ? `<button id="quitar-dark" style="flex:none" title="No usar esta carpeta">×</button>` : ""}</div></div>`;
+      h += `<div class="campo"><label>${t("Carpeta del dark (opcional)")}</label>
+        <div class="fila"><input type="text" id="carpeta-dark" value="${esc(P.apilar.darks)}" placeholder="${t("Si no, se usa el de la carpeta de arriba")}"><button id="elegir-dark" style="flex:none">${t("Elegir…")}</button>${P.apilar.darks ? `<button id="quitar-dark" style="flex:none" title="${t("No usar esta carpeta")}">×</button>` : ""}</div></div>`;
       if (P.apilar.darks && cuentaDark) {
-        h += `<p class="dato">${cuentaDark.darks === 0 ? "En esa carpeta no hay imágenes de dark" :
-          cuentaDark.master ? "Con su master dark" : cuentaDark.darks === 1 ? "<b>1</b> imagen de dark" : `<b>${cuentaDark.darks}</b> imágenes de dark: se juntarán en una`}</p>`;
+        h += `<p class="dato">${cuentaDark.darks === 0 ? t("En esa carpeta no hay imágenes de dark") :
+          cuentaDark.master ? t("Con su master dark") : cuentaDark.darks === 1 ? t("{} imagen de dark", "<b>1</b>") : t("{} imágenes de dark: se juntarán en una", `<b>${cuentaDark.darks}</b>`)}</p>`;
       }
-      h += `<div class="campo"><label>Exigencia con las imágenes malas</label>
+      h += `<div class="campo"><label>${t("Exigencia con las imágenes malas")}</label>
         <select data-p="apilar" data-k="exigencia">
-          <option value="permisiva">Permisiva: usa casi todas</option>
-          <option value="normal">Normal</option>
-          <option value="estricta">Estricta: solo las mejores</option>
+          <option value="permisiva">${t("Permisiva: usa casi todas")}</option>
+          <option value="normal">${t("Normal")}</option>
+          <option value="estricta">${t("Estricta: solo las mejores")}</option>
         </select></div>
-        <div class="botones"><button class="principal" id="hacer-apilar">Apilar</button><button id="abrir-fit">Abrir un apilado (FIT)…</button></div>`;
+        <div class="botones"><button class="principal" id="hacer-apilar">${t("Apilar")}</button><button id="abrir-fit">${t("Abrir un apilado (FIT)…")}</button></div>`;
       if (inf.fichero) {
-        h += `<div class="rotulo">Resultado</div>`;
-        if (inf.abierto) h += `<p class="dato">Abierto: <b>${esc(inf.fichero.split(/[\\/]/).pop())}</b>${inf.usadas ? ` (${esc(inf.usadas)} imágenes)` : ""}</p>`;
+        h += `<div class="rotulo">${t("Resultado")}</div>`;
+        if (inf.abierto) h += `<p class="dato">${t("Abierto: {}", `<b>${esc(inf.fichero.split(/[\\/]/).pop())}</b>`)}${inf.usadas ? t(" ({} imágenes)", esc(inf.usadas)) : ""}</p>`;
         else {
-          if (inf.filtros) h += `<p class="dato">Filtros: <b>${esc(inf.filtros)}</b></p>`;
-          h += `<p class="dato">Usadas <b>${inf.usadas}</b> de ${inf.total} imágenes${inf.sesiones > 1 ? ` de ${inf.sesiones} noches` : ""} · <b>${duracion(inf.minutos * 60)}</b> de exposición<br>
-            Estrellas de ${fmt(inf.fwhm, 1)} px · ${fmt(inf.rechazados_pct, 2)} % de puntos apartados (satélites, aviones)<br>
-            Hecho en ${duracion(inf.segundos)} · guardado como <b>${esc(inf.fichero.split(/[\\/]/).pop())}</b></p>`;
+          if (inf.filtros) h += `<p class="dato">${t("Filtros: {}", `<b>${esc(trFiltros(inf.filtros))}</b>`)}</p>`;
+          h += `<p class="dato">${t("Usadas {} de {} imágenes", `<b>${inf.usadas}</b>`, inf.total)}${inf.sesiones > 1 ? t(" de {} noches", inf.sesiones) : ""} · ${t("{} de exposición", `<b>${duracion(inf.minutos * 60)}</b>`)}<br>
+            ${t("Estrellas de {} px", fmt(inf.fwhm, 1))} · ${t("{} % de puntos apartados (satélites, aviones)", fmt(inf.rechazados_pct, 2))}<br>
+            ${t("Hecho en {}", duracion(inf.segundos))} · ${t("guardado como {}", `<b>${esc(inf.fichero.split(/[\\/]/).pop())}</b>`)}</p>`;
           if (inf.descartadas && inf.descartadas.length)
-            h += `<details><summary>${inf.descartadas.length} imágenes descartadas</summary><ul>${inf.descartadas.map(([n, m]) => `<li>${esc(n)}: ${esc(m)}</li>`).join("")}</ul></details>`;
+            h += `<details><summary>${t("{} imágenes descartadas", inf.descartadas.length)}</summary><ul>${inf.descartadas.map(([n, m]) => `<li>${esc(n)}: ${esc(tr(m))}</li>`).join("")}</ul></details>`;
         }
       }
       return h;
@@ -328,9 +329,9 @@ function cuerpo(id) {
         deslizador("estirar", "negro", "Corte del negro", 1, 5, 0.1, 1);
     case "estrellas": {
       let h = est.starnet
-        ? `<p class="dato">StarNet2 <b>${esc(est.starnet.version || "")}</b> instalado.</p>`
-        : `<p class="dato" style="color:var(--rojo)">StarNet2 no está instalado. Se descarga de su web oficial y se instala aparte, con su licencia.</p>
-           <div class="botones"><button id="instalar-sn">Instalar StarNet2</button><button id="comprobar-sn">Comprobar</button></div>`;
+        ? `<p class="dato">${t("StarNet2 {} instalado.", `<b>${esc(est.starnet.version || "")}</b>`)}</p>`
+        : `<p class="dato" style="color:var(--rojo)">${t("StarNet2 no está instalado. Se descarga de su web oficial y se instala aparte, con su licencia.")}</p>
+           <div class="botones"><button id="instalar-sn">${t("Instalar StarNet2")}</button><button id="comprobar-sn">${t("Comprobar")}</button></div>`;
       h += radios("estrellas", "modo", [["igual", "Dejarlas como están"], ["reducir", "Más pequeñas y suaves"], ["quitar", "Quitarlas"]]);
       if (P.estrellas.modo === "reducir")
         h += deslizador("estrellas", "tamano", "Encoger (px)", 0, 4, 0.1, 1) + deslizador("estrellas", "intensidad", "Brillo de las estrellas", 0, 1.5, 0.05);
@@ -339,19 +340,19 @@ function cuerpo(id) {
     case "ajustes":
       return deslizador("ajustes", "brillo", "Brillo", -1, 1, 0.02) + deslizador("ajustes", "contraste", "Contraste", -1, 1, 0.02) +
         deslizador("ajustes", "saturacion", "Saturación", 0, 3, 0.05) + deslizador("ajustes", "negro", "Negro", 0, 0.3, 0.005, 3) +
-        deslizador("ajustes", "verde", "Quitar tono verde", 0, 1, 0.05);
+        deslizador("ajustes", "verde", "Quitar tono verde", 0, 1, 0.05) + editorCurvas();
     case "exportar": {
       const e = P.exportar;
       if (!e.carpeta && inf.fichero) e.carpeta = inf.fichero.replace(/[\\/][^\\/]*$/, "");
       if (!e.nombre) e.nombre = `${(est.nombre || "astro").replace(/\s+/g, "")}_${new Date().toISOString().slice(0, 10)}`;
-      const f = (v, t) => `<label><input type="checkbox" data-fmt="${v}" ${e.formatos.includes(v) ? "checked" : ""}> ${t}</label>`;
-      let h = `<div class="campo"><label>Carpeta</label><div class="fila"><input type="text" id="exp-carpeta" value="${esc(e.carpeta)}"><button id="exp-elegir" style="flex:none">Elegir…</button></div></div>
-        <div class="campo"><label>Nombre</label><input type="text" id="exp-nombre" value="${esc(e.nombre)}"></div>
+      const f = (v, x) => `<label><input type="checkbox" data-fmt="${v}" ${e.formatos.includes(v) ? "checked" : ""}> ${t(x)}</label>`;
+      let h = `<div class="campo"><label>${t("Carpeta")}</label><div class="fila"><input type="text" id="exp-carpeta" value="${esc(e.carpeta)}"><button id="exp-elegir" style="flex:none">${t("Elegir…")}</button></div></div>
+        <div class="campo"><label>${t("Nombre")}</label><input type="text" id="exp-nombre" value="${esc(e.nombre)}"></div>
         <div class="opciones">${f("jpg", "JPG (para ver y compartir)")}${f("tif", "TIFF de 16 bits (para retocar)")}${f("png", "PNG")}${f("fit", "FIT (datos completos)")}</div>`;
       if (P.estrellas.modo !== "igual") h += marca("exportar", "capas", "Guardar también «sin estrellas» y «solo estrellas»");
-      h += `<div class="botones"><button class="principal" id="guardar">Guardar</button></div>`;
-      if (guardados) h += `<div class="rotulo">Guardado</div><div class="lista-hechos">${guardados.map((g) => esc(g.split(/[\\/]/).pop())).join("<br>")}</div>
-        <div class="botones"><button id="abrir-carpeta">Abrir la carpeta</button></div>`;
+      h += `<div class="botones"><button class="principal" id="guardar">${t("Guardar")}</button></div>`;
+      if (guardados) h += `<div class="rotulo">${t("Guardado")}</div><div class="lista-hechos">${guardados.map((g) => esc(g.split(/[\\/]/).pop())).join("<br>")}</div>
+        <div class="botones"><button id="abrir-carpeta">${t("Abrir la carpeta")}</button></div>`;
       return h;
     }
   }
@@ -363,20 +364,20 @@ function pintar() {
   ol.innerHTML = PASOS.map((p, i) => {
     const hecho = i === 0 ? est.hay_origen : !!est.hechos[i];
     const rehacer = !hecho && fueHecho.has(i);
-    const estado = rehacer ? "rehacer" : "";
+    const estado = rehacer ? t("rehacer") : "";
     return `<li class="${i === actual ? "activo" : ""} ${i === actual && cerrado ? "cerrado" : ""} ${hecho ? "hecho" : ""}" data-i="${i}">
-      <div class="titulo"><span class="num"><span>${i + 1}</span></span>${p.nombre}<span class="estado">${estado}</span></div>
-      <div class="cuerpo">${i === actual && !cerrado ? `<p class="ayuda">${p.ayuda}</p>${cuerpo(p.id)}${botonAplicar(p.id)}` : ""}</div></li>`;
+      <div class="titulo"><span class="num"><span>${i + 1}</span></span>${t(p.nombre)}<span class="estado">${estado}</span></div>
+      <div class="cuerpo">${i === actual && !cerrado ? `${p.ayuda ? `<p class="ayuda">${t(p.ayuda)}</p>` : ""}${cuerpo(p.id)}${botonAplicar(p.id)}` : ""}</div></li>`;
   }).join("");
-  $("objeto").textContent = est.nombre ? `Objeto: ${est.nombre}` : "";
+  $("objeto").textContent = est.nombre ? t("Objeto: {}", est.nombre) : "";
   $("atras").disabled = actual === 0 || ocupado;
-  $("siguiente").textContent = actual === PASOS.length - 1 ? "Terminado" : "Siguiente ›";
+  $("siguiente").textContent = actual === PASOS.length - 1 ? t("Terminado") : t("Siguiente ›");
   $("siguiente").disabled = actual === PASOS.length - 1 || ocupado;
   enlazar();
 }
 function botonAplicar(id) {
   if (id === "apilar" || id === "exportar" || id === "color") return "";
-  return `<div class="botones"><button id="aplicar">Aplicar</button></div>`;
+  return `<div class="botones"><button id="aplicar">${t("Aplicar")}</button></div>`;
 }
 
 function enlazar() {
@@ -446,8 +447,113 @@ function enlazar() {
     if (r) { P.exportar.carpeta = r; pintar(); }
   });
   on("abrir-carpeta", () => invoke("mostrar_carpeta", { ruta: P.exportar.carpeta }));
+  enlazarCurva();
   const ec = $("exp-carpeta"); if (ec) ec.onchange = () => (P.exportar.carpeta = ec.value.trim());
   const en = $("exp-nombre"); if (en) en.onchange = () => (P.exportar.nombre = en.value.trim());
+}
+
+// ---------------------------------------------------------------- curvas (retoque final)
+let canalCurva = "rgb";
+const COLOR_CURVA = { rgb: "#e6edf3", r: "#e5534b", g: "#3fb950", b: "#539bf5" };
+function editorCurvas() {
+  const c = P.ajustes.curvas;
+  if (!c || !c.rgb) P.ajustes.curvas = JSON.parse(JSON.stringify(DEF.ajustes.curvas));
+  const bot = (k, n) => `<button class="canal${canalCurva === k ? " activo" : ""}" data-canal="${k}" style="--c:${COLOR_CURVA[k]}">${n}</button>`;
+  return `<div class="campo curvas"><label>${t("Curvas")}<span class="valor"><button class="reini" id="curva-reini" title="${t("Volver a la recta")}">↺</button></span></label>
+    <div class="canales">${bot("rgb", "RGB")}${bot("r", "R")}${bot("g", "G")}${bot("b", "B")}</div>
+    <canvas id="curva" width="300" height="300"></canvas>
+    <p class="ayuda-curva">${t("Clic para añadir un punto y arrástralo; doble clic lo quita.")}</p></div>`;
+}
+// la misma curva que dibuja el programa (cúbica monótona, sin ondular)
+function evalCurva(pts) {
+  const p = pts.slice().sort((a, b) => a[0] - b[0]);
+  const n = p.length;
+  const d = [], m = new Array(n).fill(0);
+  for (let i = 0; i < n - 1; i++) d.push((p[i + 1][1] - p[i][1]) / Math.max(p[i + 1][0] - p[i][0], 1e-6));
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (Math.abs(d[i]) < 1e-9) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i], s = a * a + b * b;
+    if (s > 9) { const k = 3 / Math.sqrt(s); m[i] = k * a * d[i]; m[i + 1] = k * b * d[i]; }
+  }
+  return (x) => {
+    if (x <= p[0][0]) return p[0][1];
+    if (x >= p[n - 1][0]) return p[n - 1][1];
+    let k = 0;
+    while (k < n - 2 && x > p[k + 1][0]) k++;
+    const h = p[k + 1][0] - p[k][0], u = (x - p[k][0]) / h, u2 = u * u, u3 = u2 * u;
+    const y = (2 * u3 - 3 * u2 + 1) * p[k][1] + (u3 - 2 * u2 + u) * h * m[k] + (-2 * u3 + 3 * u2) * p[k + 1][1] + (u3 - u2) * h * m[k + 1];
+    return Math.min(1, Math.max(0, y));
+  };
+}
+function dibujarCurva() {
+  const cv = $("curva");
+  if (!cv) return;
+  const g = cv.getContext("2d"), W = cv.width, H = cv.height;
+  g.clearRect(0, 0, W, H);
+  g.strokeStyle = "#2a3038"; g.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    g.beginPath(); g.moveTo((i * W) / 4, 0); g.lineTo((i * W) / 4, H); g.stroke();
+    g.beginPath(); g.moveTo(0, (i * H) / 4); g.lineTo(W, (i * H) / 4); g.stroke();
+  }
+  g.strokeStyle = "#3a424c"; g.beginPath(); g.moveTo(0, H); g.lineTo(W, 0); g.stroke();
+  // las de los otros canales, tenues
+  for (const k of ["rgb", "r", "g", "b"]) {
+    const pts = P.ajustes.curvas[k];
+    const f = evalCurva(pts);
+    g.strokeStyle = COLOR_CURVA[k];
+    g.globalAlpha = k === canalCurva ? 1 : 0.25;
+    g.lineWidth = k === canalCurva ? 2 : 1;
+    g.beginPath();
+    for (let x = 0; x <= W; x += 2) { const y = H - f(x / W) * H; x ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+  g.fillStyle = COLOR_CURVA[canalCurva];
+  for (const [x, y] of P.ajustes.curvas[canalCurva]) { g.beginPath(); g.arc(x * W, H - y * H, 5, 0, 7); g.fill(); }
+}
+function enlazarCurva() {
+  const cv = $("curva");
+  if (!cv) return;
+  dibujarCurva();
+  const cambiado = () => { sucio.add(IDX.ajustes); guardarParams(); dibujarCurva(); previaPronto(); };
+  const pos = (e) => { const r = cv.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, 1 - (e.clientY - r.top) / r.height))]; };
+  const cerca = (pts, q) => {
+    const r = cv.getBoundingClientRect(), tol = 10 / r.width;
+    let mejor = -1, dm = tol;
+    pts.forEach(([x, y], i) => { const d = Math.hypot(x - q[0], y - q[1]); if (d < dm) { dm = d; mejor = i; } });
+    return mejor;
+  };
+  let arrastre = -1;
+  cv.onpointerdown = (e) => {
+    const pts = P.ajustes.curvas[canalCurva], q = pos(e);
+    let i = cerca(pts, q);
+    if (i < 0) { pts.push(q); pts.sort((a, b) => a[0] - b[0]); i = pts.indexOf(q); }
+    arrastre = i;
+    cv.setPointerCapture(e.pointerId);
+    cambiado();
+  };
+  cv.onpointermove = (e) => {
+    if (arrastre < 0) return;
+    const pts = P.ajustes.curvas[canalCurva];
+    let [x, y] = pos(e);
+    const ult = pts.length - 1;
+    if (arrastre === 0) x = 0;                         // los extremos solo suben y bajan
+    else if (arrastre === ult) x = 1;
+    else x = Math.min(pts[arrastre + 1][0] - 0.01, Math.max(pts[arrastre - 1][0] + 0.01, x));
+    pts[arrastre] = [x, y];
+    cambiado();
+  };
+  cv.onpointerup = () => { arrastre = -1; };
+  cv.ondblclick = (e) => {
+    e.stopPropagation();
+    const pts = P.ajustes.curvas[canalCurva], i = cerca(pts, pos(e));
+    if (i > 0 && i < pts.length - 1) { pts.splice(i, 1); cambiado(); }
+  };
+  document.querySelectorAll("[data-canal]").forEach((b) => (b.onclick = () => { canalCurva = b.dataset.canal; pintar(); }));
+  const ri = $("curva-reini");
+  if (ri) ri.onclick = (e) => { e.preventDefault(); P.ajustes.curvas[canalCurva] = [[0, 0], [1, 1]]; cambiado(); };
 }
 
 // ---------------------------------------------------------------- acciones
@@ -502,7 +608,7 @@ function pintarMarcas() {
     const i = +li.dataset.i;
     const hecho = i === 0 ? est.hay_origen : !!est.hechos[i];
     li.classList.toggle("hecho", hecho);
-    li.querySelector(".estado").textContent = !hecho && fueHecho.has(i) ? "rehacer" : "";
+    li.querySelector(".estado").textContent = !hecho && fueHecho.has(i) ? t("rehacer") : "";
   });
 }
 
@@ -512,7 +618,7 @@ async function aplicar(i, contraer = false) {
   const lentos = { fondo: "Quitando degradados", nitidez: "Dando nitidez con IA", ruido: "Quitando ruido con IA", estrellas: "Quitando estrellas con StarNet2", color: "Calibrando el color" };
   const nada = (id === "nitidez" && P.nitidez.metodo === "no") || (id === "ruido" && !P.ruido.activo) ||
     (id === "fondo" && P.fondo.metodo !== "ia") || (id === "estrellas" && P.estrellas.modo === "igual");
-  esperar(true, (!nada && lentos[id]) || "Aplicando…");
+  esperar(true, (!nada && lentos[id]) || "Aplicando…"); // esperar() lo traduce
   try {
     const v = await invoke("aplicar", { paso: i, params: P[id] });
     sucio.delete(i);
@@ -578,7 +684,7 @@ async function hacerApilar() {
     await refrescar();
     mostrar(r.vista);
     cerrado = true;
-    aviso(`Apilado: ${r.informe.usadas} de ${r.informe.total} imágenes.`, true);
+    aviso(t("Apilado: {} de {} imágenes.", r.informe.usadas, r.informe.total), true);
   } catch (e) { aviso(e); } finally { esperar(false); pintar(); }
 }
 async function abrirFit(ruta) {
@@ -597,7 +703,7 @@ async function descargarIA(m) {
   esperar(true, "Descargando la IA de GraXpert");
   try {
     await invoke("descargar_ia", { modelo: m });
-    aviso(`Ya está la IA de ${NOMBRE_IA[m]}.`, true);
+    aviso(t("Ya está la IA de {}.", t(NOMBRE_IA[m])), true);
   } catch (e) { aviso(e); } finally { esperar(false); await refrescar(); pintar(); }
 }
 async function instalarStarnet() {
@@ -615,14 +721,14 @@ async function guardar() {
   esperar(true, "Guardando…");
   try {
     guardados = await invoke("exportar", { carpeta: e.carpeta, nombre: e.nombre, formatos: e.formatos, capas: !!e.capas });
-    aviso(`Guardado: ${guardados.length} fichero(s).`, true);
+    aviso(t("Guardado: {} fichero(s).", guardados.length), true);
   } catch (x) { aviso(x); } finally { esperar(false); pintar(); }
 }
 
 async function empezarDeNuevo() {
   if (ocupado) return;
-  const si = await T.dialog.ask("Se olvida la imagen y todos los pasos hechos. Lo que ya está guardado en disco (el apilado y lo exportado) no se borra.",
-    { title: "Empezar de nuevo", kind: "warning", okLabel: "Empezar de nuevo", cancelLabel: "Cancelar" });
+  const si = await T.dialog.ask(t("Se olvida la imagen y todos los pasos hechos. Lo que ya está guardado en disco (el apilado y lo exportado) no se borra."),
+    { title: t("Empezar de nuevo"), kind: "warning", okLabel: t("Empezar de nuevo"), cancelLabel: t("Cancelar") });
   if (!si) return;
   await invoke("reiniciar");
   for (const k of Object.keys(P)) {
@@ -654,7 +760,42 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") salirDetalle();
 });
 
+// ---------------------------------------------------------------- idioma
+function textosFijos() {
+  document.documentElement.lang = IDIOMA;
+  const pon = (id, txt, titulo) => { const e = $(id); if (txt != null) e.innerHTML = txt; if (titulo) e.title = titulo; };
+  pon("atras", t("‹ Atrás"), t("Paso anterior (flecha arriba)"));
+  pon("siguiente", null, t("Aplica este paso y pasa al siguiente (flecha abajo)"));
+  pon("reiniciar", t("Empezar de nuevo"), t("Olvida la imagen y los pasos hechos para empezar con otra"));
+  pon("vacio-texto", t("Elige la carpeta con las imágenes de un objeto<br>(las imágenes sueltas, sin apilar) y pulsa <b>Apilar</b>."));
+  pon("comparar", t("Antes"), t("Mantén pulsado para ver la imagen un paso atrás"));
+  pon("original", t("Original"), t("Mantén pulsado para ver la imagen recién apilada"));
+  pon("pista", t("Doble clic: ver a tamaño real"));
+  pon("parar", t("Parar"));
+  pon("rotulo-idioma", t("Idioma"));
+  const sel = $("idioma");
+  sel.innerHTML = Object.entries(LENGUAS).map(([c, n]) => `<option value="${c}"${c === IDIOMA ? " selected" : ""}>${n}</option>`).join("");
+}
+// Elegido aquí > el del instalador (si es nuevo) > el de Windows; si no es uno de los cinco, inglés
+async function elegirIdioma() {
+  let inst = null;
+  try { inst = await invoke("idioma_instalado"); } catch (x) {}
+  const visto = localStorage.getItem("astro-idioma-instalador");
+  let ok = localStorage.getItem("astro-idioma");
+  if (inst && inst !== visto) { ok = inst; localStorage.setItem("astro-idioma-instalador", inst); localStorage.setItem("astro-idioma", inst); }
+  if (!ok) ok = (navigator.language || "es").slice(0, 2).toLowerCase();
+  IDIOMA = LENGUAS[ok] ? ok : "en";
+}
+$("idioma").onchange = (e) => {
+  IDIOMA = e.target.value;
+  localStorage.setItem("astro-idioma", IDIOMA);
+  textosFijos();
+  pintar();
+};
+
 (async () => {
+  await elegirIdioma();
+  textosFijos();
   await refrescar();
   cuentas = await Promise.all(P.apilar.carpetas.map(async (c) => { try { return c.trim() ? await invoke("contar", { carpeta: c.trim() }) : null; } catch (x) { return null; } }));
   if (P.apilar.darks) { try { cuentaDark = await invoke("contar_darks", { carpeta: P.apilar.darks }); } catch (x) {} }

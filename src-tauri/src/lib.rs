@@ -180,6 +180,24 @@ fn contar(carpeta: String) -> Result<Value, String> {
         "filtro": filtro, "tipo": apilar::tipo_de_filtro(&filtro) }))
 }
 
+/// El idioma elegido al instalar (el instalador de Windows lo deja en idioma.txt junto al programa).
+#[tauri::command]
+fn idioma_instalado() -> Option<String> {
+    let f = std::env::current_exe().ok()?.parent()?.join("idioma.txt");
+    let id: u32 = std::fs::read_to_string(f).ok()?.trim().parse().ok()?;
+    Some(
+        match id & 0x3ff {
+            0x0a => "es",
+            0x09 => "en",
+            0x0c => "fr",
+            0x10 => "it",
+            0x07 => "de",
+            _ => return None,
+        }
+        .into(),
+    )
+}
+
 #[tauri::command]
 fn contar_darks(carpeta: String) -> Result<Value, String> {
     let v = apilar::listar_darks(Path::new(&carpeta))?;
@@ -378,6 +396,17 @@ fn hacer_paso(app: &AppHandle, s: &mut Sesion, paso: usize, p: &Value, entrada: 
                 contraste: num(p, "contraste", 0.0),
                 saturacion: num(p, "saturacion", 1.2),
                 verde: num(p, "verde", 0.0),
+                curvas: ["rgb", "r", "g", "b"].map(|k| {
+                    p.get("curvas")
+                        .and_then(|c| c.get(k))
+                        .and_then(|v| v.as_array())
+                        .map(|v| {
+                            v.iter()
+                                .filter_map(|q| Some((q.get(0)?.as_f64()? as f32, q.get(1)?.as_f64()? as f32)))
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                }),
             };
             procesar::ajustar(entrada, &a)
         }
@@ -605,7 +634,7 @@ pub fn run() {
             Ok(())
         })
         .manage(Estado { s: Arc::new(Mutex::new(ses)), parar: Arc::new(AtomicBool::new(false)) })
-        .invoke_handler(tauri::generate_handler![estado, contar, contar_darks, apilar, abrir, aplicar, previa, ver, detalle, parar, exportar, instalar_starnet, descargar_ia, reiniciar, mostrar_carpeta])
+        .invoke_handler(tauri::generate_handler![estado, idioma_instalado, contar, contar_darks, apilar, abrir, aplicar, previa, ver, detalle, parar, exportar, instalar_starnet, descargar_ia, reiniciar, mostrar_carpeta])
         .run(tauri::generate_context!())
         .expect("error al arrancar");
 }

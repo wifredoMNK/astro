@@ -4,8 +4,15 @@ No tocar nada hasta que se diga que se empiece. Ni instaladores nuevos hasta que
 
 ## Pendientes
 
-- **Idiomas** (pedido el 18/12/2026, para la versión siguiente a la de los filtros): inglés, francés, italiano y alemán.
-  Un solo instalador: coge el idioma de Windows (o se elige al instalar) y dentro hay un selector para cambiarlo.
+Nada por ahora.
+
+## Hechos en la 0.3.0 (18/12/2026)
+
+- **Idiomas**: español, inglés, francés, italiano y alemán. Un solo instalador que se pone en el idioma de Windows (o
+  el elegido al instalar, que deja apuntado en `idioma.txt`); dentro, selector debajo de «Empezar de nuevo». Los textos,
+  en `ui/idiomas.js`; los mensajes del programa salen en español y la pantalla los traduce (`tr`).
+- «Aclarar» pasa a llamarse **Estirado**; «Apilar» ya no lleva explicación.
+- **Curvas** en el Retoque final: la del conjunto (RGB) y una para cada color (clic añade un punto, doble clic lo quita).
 
 ## Hechos (18/12/2026)
 

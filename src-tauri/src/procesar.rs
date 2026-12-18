@@ -315,6 +315,68 @@ pub struct Ajustes {
     pub contraste: f32,  // −1 – 1
     pub saturacion: f32, // 0 – 3 (1 = igual)
     pub verde: f32,      // 0 – 1
+    /// curvas: la del conjunto (RGB) y la de cada color; puntos (x, y) de 0 a 1
+    pub curvas: [Vec<(f32, f32)>; 4],
+}
+
+/// Tabla de 4096 valores de una curva que pasa por los puntos, sin ondular (cúbica monótona).
+/// None si es la recta (no cambia nada).
+pub fn tabla_curva(pts: &[(f32, f32)]) -> Option<Vec<f32>> {
+    let mut p: Vec<(f32, f32)> = pts.iter().map(|&(x, y)| (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0))).collect();
+    p.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    p.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-4);
+    if p.len() < 2 || p.iter().all(|&(x, y)| (x - y).abs() < 1e-4) {
+        return None;
+    }
+    let n = p.len();
+    let d: Vec<f32> = (0..n - 1).map(|i| (p[i + 1].1 - p[i].1) / (p[i + 1].0 - p[i].0)).collect();
+    let mut m = vec![0.0f32; n];
+    m[0] = d[0];
+    m[n - 1] = d[n - 2];
+    for i in 1..n - 1 {
+        m[i] = if d[i - 1] * d[i] <= 0.0 { 0.0 } else { (d[i - 1] + d[i]) / 2.0 };
+    }
+    for i in 0..n - 1 {
+        if d[i].abs() < 1e-9 {
+            m[i] = 0.0;
+            m[i + 1] = 0.0;
+        } else {
+            let (a, b) = (m[i] / d[i], m[i + 1] / d[i]);
+            let s = a * a + b * b;
+            if s > 9.0 {
+                let t = 3.0 / s.sqrt();
+                m[i] = t * a * d[i];
+                m[i + 1] = t * b * d[i];
+            }
+        }
+    }
+    let mut out = vec![0.0f32; 4096];
+    let mut k = 0;
+    for (j, o) in out.iter_mut().enumerate() {
+        let x = j as f32 / 4095.0;
+        if x <= p[0].0 {
+            *o = p[0].1;
+            continue;
+        }
+        if x >= p[n - 1].0 {
+            *o = p[n - 1].1;
+            continue;
+        }
+        while k + 1 < n - 1 && x > p[k + 1].0 {
+            k += 1;
+        }
+        let h = p[k + 1].0 - p[k].0;
+        let t = (x - p[k].0) / h;
+        let (t2, t3) = (t * t, t * t * t);
+        *o = ((2.0 * t3 - 3.0 * t2 + 1.0) * p[k].1 + (t3 - 2.0 * t2 + t) * h * m[k] + (-2.0 * t3 + 3.0 * t2) * p[k + 1].1
+            + (t3 - t2) * h * m[k + 1])
+            .clamp(0.0, 1.0);
+    }
+    Some(out)
+}
+
+fn por_tabla(t: &[f32], v: f32) -> f32 {
+    t[((v.clamp(0.0, 1.0) * 4095.0).round()) as usize]
 }
 
 pub fn ajustar(img: &Imagen, a: &Ajustes) -> Imagen {
@@ -344,6 +406,22 @@ pub fn ajustar(img: &Imagen, a: &Ajustes) -> Imagen {
             }
         }
     });
+    // curvas: primero la del conjunto y luego la de cada color
+    let tablas: Vec<Option<Vec<f32>>> = a.curvas.iter().map(|c| tabla_curva(c)).collect();
+    if tablas.iter().any(|t| t.is_some()) {
+        out.d.par_chunks_mut(3).for_each(|p| {
+            for k in 0..3 {
+                let mut v = p[k];
+                if let Some(t) = &tablas[0] {
+                    v = por_tabla(t, v);
+                }
+                if let Some(t) = &tablas[k + 1] {
+                    v = por_tabla(t, v);
+                }
+                p[k] = v;
+            }
+        });
+    }
     out
 }
 

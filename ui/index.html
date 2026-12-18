@@ -9,35 +9,37 @@
 <body>
 <aside id="columna">
   <div class="nav">
-    <button id="atras" title="Paso anterior (flecha arriba)">‹ Atrás</button>
-    <button id="siguiente" class="principal" title="Aplica este paso y pasa al siguiente (flecha abajo)">Siguiente ›</button>
+    <button id="atras"></button>
+    <button id="siguiente" class="principal"></button>
   </div>
   <div id="objeto" class="objeto"></div>
   <ol id="pasos"></ol>
-  <div class="reinicio"><button id="reiniciar" title="Olvida la imagen y los pasos hechos para empezar con otra">Empezar de nuevo</button></div>
+  <div class="reinicio"><button id="reiniciar"></button>
+    <label class="idioma"><span id="rotulo-idioma"></span><select id="idioma"></select></label></div>
 </aside>
 
 <main id="visor">
   <img id="foto" alt="">
   <div id="vacio" class="vacio">
     <img src="icono.png" alt="">
-    <p>Elige la carpeta con las imágenes de un objeto<br>(las imágenes sueltas, sin apilar) y pulsa <b>Apilar</b>.</p>
+    <p id="vacio-texto"></p>
   </div>
   <div class="herr">
-    <button id="comparar" title="Mantén pulsado para ver la imagen un paso atrás">Antes</button>
-    <button id="original" title="Mantén pulsado para ver la imagen recién apilada">Original</button>
-    <span id="pista">Doble clic: ver a tamaño real</span>
+    <button id="comparar"></button>
+    <button id="original"></button>
+    <span id="pista"></span>
   </div>
   <div id="espera" class="espera" hidden>
     <img src="icono.png" alt="" class="latido">
-    <div id="fase">Trabajando…</div>
+    <div id="fase"></div>
     <div class="barra"><div id="barra"></div></div>
     <div id="cuenta"></div>
-    <button id="parar">Parar</button>
+    <button id="parar"></button>
   </div>
   <div id="aviso" class="aviso" hidden></div>
 </main>
 
+<script src="idiomas.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

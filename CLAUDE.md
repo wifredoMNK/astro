@@ -21,6 +21,9 @@ Rust + Tauri 2; la pantalla es HTML/JS plano en `ui/`. Investigación previa: [d
 - **Filtros distintos** (18/12/2026): cada carpeta lleva su filtro (`FILTER` de la cabecera o el que elija el usuario:
   normal, doble banda, Hα, OIII, SII); todas se alinean juntas, cada filtro se suma aparte y se juntan en color
   (`apilar::combinar`: natural reforzado, HOO o SHO; sin SII, el SHO lo imita).
+- **Idiomas** (0.3.0, 18/12/2026): es, en, fr, it, de. Los textos, en `ui/idiomas.js` (la clave es el texto en español);
+  lo que dice Rust sale en español y la pantalla lo traduce con `tr()`, así que un mensaje nuevo de Rust se añade
+  también allí. Un solo instalador NSIS con los cinco idiomas, que apunta el elegido en `idioma.txt` (`instalador.nsh`).
 - **Carpeta del dark opcional** (18/12/2026): si se elige, manda sobre el master dark de la carpeta de imágenes;
   varias imágenes de dark sueltas se juntan en una.
 
@@ -42,4 +45,4 @@ npx tauri build --bundles nsis --target x86_64-pc-windows-msvc --config src-taur
 
 `src-tauri/src/bin/`: `prueba` (apilar), `ia_prueba` (IA en un recorte), `cadena` (todos los pasos, JPG de cada uno).
 Repositorio **público**: github.com/wifredoMNK/astro (commits con el correo anónimo de GitHub). Los instaladores van como
-«release» (v0.1.0), no en el repositorio. El Mac necesita un Mac o un runner macOS de GitHub Actions.
+«release» (v0.1.0, v0.2.0, v0.3.0), no en el repositorio. El Mac necesita un Mac o un runner macOS de GitHub Actions.

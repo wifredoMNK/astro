@@ -53,7 +53,7 @@ fn main() {
     jpg(&sin, &out.join("7_sin_estrellas.jpg"));
     let peq = procesar::juntar(&sin, &capa, 1.0, 0.8);
     jpg(&peq, &out.join("7_estrellas_pequenas.jpg"));
-    let fin = procesar::ajustar(&peq, &procesar::Ajustes { negro: 0.0, brillo: 0.0, contraste: 0.1, saturacion: 1.3, verde: 0.3 });
+    let fin = procesar::ajustar(&peq, &procesar::Ajustes { negro: 0.0, brillo: 0.0, contraste: 0.1, saturacion: 1.3, verde: 0.3, curvas: Default::default() });
     jpg(&fin, &out.join("8_final.jpg"));
     eprintln!("total {:.0}s", t.elapsed().as_secs_f32());
 }
