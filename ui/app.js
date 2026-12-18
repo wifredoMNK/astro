@@ -13,7 +13,7 @@ const PASOS = [
   { id: "ruido", nombre: "Quitar ruido (IA)", ayuda: "Quita el grano con la IA de GraXpert. Tarda unos minutos." },
   { id: "estirar", nombre: "Estirado", ayuda: "Saca a la luz lo que está oscuro sin quemar el centro de la galaxia." },
   { id: "estrellas", nombre: "Estrellas", ayuda: "Hace las estrellas más pequeñas o las quita, con StarNet2." },
-  { id: "ajustes", nombre: "Retoque final", ayuda: "Brillo, contraste, saturación y quitar el tono verde." },
+  { id: "ajustes", nombre: "Retoque final", ayuda: "Brillo, contraste, saturación y curvas." },
   { id: "exportar", nombre: "Guardar", ayuda: "Guarda el resultado en JPG, TIFF o FIT." },
 ];
 const IDX = Object.fromEntries(PASOS.map((p, i) => [p.id, i]));
@@ -21,10 +21,10 @@ const IDX = Object.fromEntries(PASOS.map((p, i) => [p.id, i]));
 const AL_MOMENTO = new Set(["recortar", "color", "estirar", "estrellas", "ajustes"]);
 
 const P = {
-  apilar: { carpetas: [""], filtros: [], paleta: "", darks: "", exigencia: "normal" },
+  apilar: { origen: "carpetas", fit: "", carpetas: [""], filtros: [], paleta: "", darks: "", exigencia: "normal" },
   recortar: { auto: true, margen: 0 },
   fondo: { metodo: "ia", grado: 2, suavizado: 0, dividir: false },
-  color: { auto: true, r: 1, g: 1, b: 1, verde: 0.5 },
+  color: { auto: true, temperatura: 0, tinte: 0, verde: 0.5 },
   nitidez: { metodo: "no", fuerza: 0.5, fwhm: 4 },
   ruido: { activo: true, fuerza: 0.5 },
   estirar: { fuerza: 0, fondo: 0.2, negro: 2.8, nucleo: 0.5 },
@@ -138,6 +138,7 @@ async function verPaso(i) {
   // un paso que se ve al momento y aún no se ha hecho: enseñar ya cómo quedaría
   const id = PASOS[i].id;
   if (id === "color" && (!est.hechos[i] || sucio.has(i))) colorPronto();
+  else if (faltaStarnet(id)) aplicar(i);
   else if (i > 0 && (!est.hechos[i] || sucio.has(i)) && (AL_MOMENTO.has(id) || (id === "fondo" && P.fondo.metodo === "poli"))) previaPronto();
 }
 // mantener «Antes» (un paso atrás de lo que se ve) u «Original» (el apilado) para comparar
@@ -149,7 +150,9 @@ function botonComparar(b, modo) {
     if (!est.hay_origen) return;
     antesGuardado = foto.src;
     try {
-      const v = await invoke("ver", { paso: actual, modo, previa: vistaEsPrevia });
+      const v = det
+        ? await invoke("detalle", { paso: actual, x: det.x, y: det.y, w: det.w, h: det.h, modo, previa: vistaEsPrevia })
+        : await invoke("ver", { paso: actual, modo, previa: vistaEsPrevia });
       if (antesGuardado) foto.src = v.imagen;
     } catch (x) {}
   };
@@ -242,7 +245,18 @@ function cuerpo(id) {
   switch (id) {
     case "apilar": {
       const cs = P.apilar.carpetas;
-      let h = `<div class="rotulo-campo">${cs.length > 1 ? t("Carpetas con las imágenes sueltas (una por noche)") : t("Carpeta con las imágenes sueltas")}</div>`;
+      // o se apilan imágenes sueltas, o se abre un FIT ya apilado: nunca las dos cosas
+      let h = radios("apilar", "origen", [["carpetas", "Apilar imágenes sueltas"], ["fit", "Abrir un FIT ya apilado"]]);
+      const c0 = cuentas[0];
+      if (P.apilar.origen === "fit") {
+        h += `<div class="campo"><div class="fila"><input type="text" id="ruta-fit" value="${esc(P.apilar.fit)}" placeholder="${t("Fichero FIT apilado")}"><button id="abrir-fit" style="flex:none">${t("Elegir…")}</button></div></div>`;
+        if (c0 && c0.apilados && c0.apilados.length) {
+          h += `<p class="dato">${t("Ya apiladas antes: {}", c0.apilados.map((n) => `<button class="enlace" data-abrir="${esc(n)}" title="${t("Abrir sin volver a apilar")}">${esc(n)}</button>`).join(" "))}</p>`;
+        }
+        if (inf.fichero && inf.abierto) h += `<div class="rotulo">${t("Resultado")}</div><p class="dato">${t("Abierto: {}", `<b>${esc(inf.fichero.split(/[\\/]/).pop())}</b>`)}${inf.usadas ? t(" ({} imágenes)", esc(inf.usadas)) : ""}</p>`;
+        return h;
+      }
+      h += `<div class="rotulo-campo">${cs.length > 1 ? t("Carpetas con las imágenes sueltas (una por noche)") : t("Carpeta con las imágenes sueltas")}</div>`;
       cs.forEach((c, i) => {
         const n = cuentas[i];
         h += `<div class="campo"><div class="fila"><input type="text" data-ci="${i}" value="${esc(c)}" placeholder="${t("Carpeta de las imágenes sueltas")}"><button data-elegir="${i}" style="flex:none">${t("Elegir…")}</button>${cs.length > 1 ? `<button data-quitar="${i}" style="flex:none" title="${t("Quitar esta carpeta")}">×</button>` : ""}</div>`;
@@ -266,10 +280,6 @@ function cuerpo(id) {
         h += `<div class="campo"><label>${t("Filtros distintos: se apila cada uno aparte y se juntan así")}</label>
           <select data-fp>${opc.map(([v, x]) => `<option value="${v}"${P.apilar.paleta === v ? " selected" : ""}>${t(x)}</option>`).join("")}</select></div>`;
       }
-      const c0 = cuentas[0];
-      if (c0 && c0.apilados && c0.apilados.length) {
-        h += `<p class="dato">${t("Ya apiladas antes: {}", c0.apilados.map((n) => `<button class="enlace" data-abrir="${esc(n)}" title="${t("Abrir sin volver a apilar")}">${esc(n)}</button>`).join(" "))}</p>`;
-      }
       h += `<div class="campo"><label>${t("Carpeta del dark (opcional)")}</label>
         <div class="fila"><input type="text" id="carpeta-dark" value="${esc(P.apilar.darks)}" placeholder="${t("Si no, se usa el de la carpeta de arriba")}"><button id="elegir-dark" style="flex:none">${t("Elegir…")}</button>${P.apilar.darks ? `<button id="quitar-dark" style="flex:none" title="${t("No usar esta carpeta")}">×</button>` : ""}</div></div>`;
       if (P.apilar.darks && cuentaDark) {
@@ -282,8 +292,8 @@ function cuerpo(id) {
           <option value="normal">${t("Normal")}</option>
           <option value="estricta">${t("Estricta: solo las mejores")}</option>
         </select></div>
-        <div class="botones"><button class="principal" id="hacer-apilar">${t("Apilar")}</button><button id="abrir-fit">${t("Abrir un apilado (FIT)…")}</button></div>`;
-      if (inf.fichero) {
+        <div class="botones"><button class="principal" id="hacer-apilar">${t("Apilar")}</button></div>`;
+      if (inf.fichero && !inf.abierto) {
         h += `<div class="rotulo">${t("Resultado")}</div>`;
         if (inf.abierto) h += `<p class="dato">${t("Abierto: {}", `<b>${esc(inf.fichero.split(/[\\/]/).pop())}</b>`)}${inf.usadas ? t(" ({} imágenes)", esc(inf.usadas)) : ""}</p>`;
         else {
@@ -308,8 +318,9 @@ function cuerpo(id) {
     }
     case "color":
       return marca("color", "auto", "Estrellas blancas de media (automático)") +
-        deslizador("color", "r", "Rojo", 0.5, 1.5, 0.01) + deslizador("color", "g", "Verde", 0.5, 1.5, 0.01) +
-        deslizador("color", "b", "Azul", 0.5, 1.5, 0.01) + deslizador("color", "verde", "Quitar tono verde", 0, 1, 0.05);
+        deslizador("color", "temperatura", "Temperatura: más azul ← → más cálido", -1, 1, 0.05) +
+        deslizador("color", "tinte", "Tinte: más verde ← → más magenta", -1, 1, 0.05) +
+        deslizador("color", "verde", "Quitar tono verde", 0, 1, 0.05);
     case "nitidez": {
       let h = radios("nitidez", "metodo", [["no", "No"], ["estrellas", "Solo estrellas"], ["objeto", "Galaxia o nebulosa"], ["ambos", "Las dos cosas"]]);
       if (P.nitidez.metodo !== "no") {
@@ -317,6 +328,7 @@ function cuerpo(id) {
         const m = P.nitidez.metodo;
         h += falta(...(m === "ambos" ? ["nitidez_estrellas", "nitidez_objeto"] : [m === "estrellas" ? "nitidez_estrellas" : "nitidez_objeto"])) +
           deslizador("nitidez", "fuerza", "Fuerza", 0, 1, 0.05) + deslizador("nitidez", "fwhm", "Tamaño de las estrellas (px)", 1, 10, 0.1, 1);
+        h += `<p class="dato">${t("El cambio es fino: se ve a tamaño real (doble clic en la imagen) manteniendo pulsado «Antes».")}</p>`;
       }
       return h;
     }
@@ -340,7 +352,7 @@ function cuerpo(id) {
     case "ajustes":
       return deslizador("ajustes", "brillo", "Brillo", -1, 1, 0.02) + deslizador("ajustes", "contraste", "Contraste", -1, 1, 0.02) +
         deslizador("ajustes", "saturacion", "Saturación", 0, 3, 0.05) + deslizador("ajustes", "negro", "Negro", 0, 0.3, 0.005, 3) +
-        deslizador("ajustes", "verde", "Quitar tono verde", 0, 1, 0.05) + editorCurvas();
+        editorCurvas();
     case "exportar": {
       const e = P.exportar;
       if (!e.carpeta && inf.fichero) e.carpeta = inf.fichero.replace(/[\\/][^\\/]*$/, "");
@@ -397,6 +409,7 @@ function enlazar() {
       if (o) o.textContent = fmt(v, +el.dataset.dec);
       if (el.type === "radio" || el.type === "checkbox") pintar();
       if (p === "color") colorPronto();
+      else if (faltaStarnet(p)) aplicar(IDX.estrellas);
       else if (AL_MOMENTO.has(p) || (p === "fondo" && P.fondo.metodo === "poli")) previaPronto();
     };
     el.addEventListener(el.type === "range" ? "input" : "change", cambio);
@@ -437,6 +450,7 @@ function enlazar() {
   if (cd) cd.onchange = () => { P.apilar.darks = cd.value.trim(); guardarParams(); contarDark(); };
   on("hacer-apilar", hacerApilar);
   on("abrir-fit", () => abrirFit());
+  const rf = $("ruta-fit"); if (rf) rf.onchange = () => { const v = rf.value.trim(); if (v) abrirFit(v); };
   document.querySelectorAll("[data-abrir]").forEach((b) => (b.onclick = () => { const c = carpetas()[0].replace(/[\\/]+$/, ""); abrirFit(c + (c.includes("\\") ? "\\" : "/") + b.dataset.abrir); }));
   on("instalar-sn", instalarStarnet);
   document.querySelectorAll("[data-descargar]").forEach((b) => (b.onclick = () => descargarIA(b.dataset.descargar)));
@@ -585,6 +599,11 @@ function previaPronto() {
   }, 90);
 }
 
+// Estrellas: StarNet2 se pasa nada más entrar (tarda un poco); luego los mandos se ven al momento
+function faltaStarnet(id) {
+  return id === "estrellas" && P.estrellas.modo !== "igual" && est.hay_origen && est.starnet && !est.starnet_listo && !ocupado;
+}
+
 // el color se aplica a la imagen entera al mover un mando: tarda muy poco
 let colorT = null, colorN = 0;
 function colorPronto() {
@@ -688,8 +707,11 @@ async function hacerApilar() {
   } catch (e) { aviso(e); } finally { esperar(false); pintar(); }
 }
 async function abrirFit(ruta) {
-  const r = typeof ruta === "string" ? ruta : await T.dialog.open({ filters: [{ name: "FIT", extensions: ["fit", "fits", "fts"] }], defaultPath: carpetas()[0] || undefined });
+  const r = typeof ruta === "string" ? ruta : await T.dialog.open({ filters: [{ name: "FIT", extensions: ["fit", "fits", "fts"] }], defaultPath: P.apilar.fit || carpetas()[0] || undefined });
   if (!r) return;
+  P.apilar.origen = "fit";
+  P.apilar.fit = r;
+  guardarParams();
   esperar(true, "Abriendo…");
   try {
     const v = await invoke("abrir", { ruta: r });
@@ -731,15 +753,19 @@ async function empezarDeNuevo() {
     { title: t("Empezar de nuevo"), kind: "warning", okLabel: t("Empezar de nuevo"), cancelLabel: t("Cancelar") });
   if (!si) return;
   await invoke("reiniciar");
-  for (const k of Object.keys(P)) {
-    if (k === "apilar") continue;
-    P[k] = JSON.parse(JSON.stringify(DEF[k]));
-  }
+  // todo como al abrir el programa por primera vez: también las carpetas del paso Apilar
+  for (const k of Object.keys(P)) P[k] = JSON.parse(JSON.stringify(DEF[k]));
   guardarParams();
   fueHecho = new Set();
   sucio.clear();
   guardados = null;
   vistaActual = null;
+  antesGuardado = null;
+  cuentas = [];
+  cuentaDark = null;
+  salirDetalle();
+  foto.removeAttribute("src");
+  $("vacio").hidden = false;
   await refrescar();
   actual = 0;
   cerrado = false;

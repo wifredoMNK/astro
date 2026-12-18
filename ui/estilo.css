@@ -64,6 +64,7 @@ details ul { margin: 4px 0; padding-left: 16px; max-height: 160px; overflow: aut
 #visor.detalle.arrastre { cursor: grabbing; }
 #foto { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; image-rendering: auto; }
 #visor.detalle #foto { inset: auto; width: auto; height: auto; object-fit: none; left: 0; top: 0; }
+#foto:not([src]) { display: none; }
 .vacio { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: var(--suave); }
 .vacio img { width: 96px; margin: 0 auto 16px; opacity: .8; }
 .herr { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 12px; align-items: center; color: #6c757e; font-size: 12px; }

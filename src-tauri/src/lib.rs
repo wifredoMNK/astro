@@ -59,6 +59,30 @@ impl Sesion {
         }
     }
     /// La imagen con la que trabaja un paso: la del último paso hecho antes que él.
+    /// La imagen de este paso aún no está estirada: se mira con un estirado automático
+    /// (también en los pasos de después del Estirado si este no se ha hecho).
+    fn lineal(&self, paso: usize) -> bool {
+        paso < LINEALES || (paso > LINEALES && self.hechos[LINEALES].is_none())
+    }
+    fn ultimo_antes(&self, hasta: usize) -> usize {
+        (1..hasta).rev().find(|i| self.hechos[*i].is_some()).unwrap_or(0)
+    }
+    fn imagen_de(&self, i: usize) -> Option<&Imagen> {
+        if i == 0 { self.origen.as_ref() } else { self.hechos[i].as_ref() }
+    }
+    /// Qué paso enseñar. modo: "actual" (lo que hay en este paso), "antes" (un paso atrás de lo que se ve)
+    /// u "original" (el apilado). La vista previa de un paso cuenta como hecho.
+    fn paso_visto(&self, paso: usize, modo: Option<&str>, previa: bool) -> usize {
+        let hecho = self.hechos.get(paso).map_or(false, |x| x.is_some());
+        match modo.unwrap_or("actual") {
+            "original" => 0,
+            "antes" => {
+                let visto = if hecho || previa { paso } else { self.ultimo_antes(paso) };
+                if visto == 0 { 0 } else { self.ultimo_antes(visto) }
+            }
+            _ => if hecho { paso } else { self.ultimo_antes(paso) },
+        }
+    }
     fn entrada(&self, paso: usize) -> Option<&Imagen> {
         (1..paso).rev().find_map(|i| self.hechos[i].as_ref()).or(self.origen.as_ref())
     }
@@ -88,9 +112,9 @@ fn jpeg(img: &Imagen, calidad: u8) -> Result<String, String> {
     Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(out)))
 }
 
-fn vista(img: &Imagen, paso: usize, est: Option<(f32, f32)>) -> Result<Value, String> {
+fn vista(img: &Imagen, lineal: bool, est: Option<(f32, f32)>) -> Result<Value, String> {
     let peq = img.reducir(LADO_VISTA);
-    let peq = if paso < LINEALES {
+    let peq = if lineal {
         let e = est.unwrap_or_else(|| procesar::estadisticas(img));
         procesar::vista_automatica(&peq, e)
     } else {
@@ -136,6 +160,11 @@ fn estado(app: AppHandle, st: tauri::State<Estado>) -> Value {
         "pasos": PASOS,
         "hechos": s.hechos.iter().map(|h| h.is_some()).collect::<Vec<_>>(),
         "hay_origen": s.origen.is_some(),
+        // StarNet2 ya pasado sobre la imagen que le llega ahora al paso Estrellas
+        "starnet_listo": match (&s.starnet, s.entrada(PASOS.iter().position(|p| *p == "estrellas").unwrap())) {
+            (Some((h, _, _)), Some(e)) => *h == huella(e),
+            _ => false,
+        },
         "informe": s.informe,
         "nombre": s.nombre,
         "params": s.params,
@@ -247,7 +276,7 @@ async fn apilar(app: AppHandle, st: tauri::State<'_, Estado>, carpetas: Vec<Stri
         )?;
         inf.fichero = ruta.display().to_string();
         let informe = serde_json::to_value(&inf).map_err(|e| e.to_string())?;
-        let v = vista(&r.imagen, 0, None)?;
+        let v = vista(&r.imagen, true, None)?;
         let mut ss = s.lock().unwrap();
         let obj = inf.objeto.clone();
         nuevo_origen(&mut ss, r.imagen, Some(r.cobertura), informe.clone(), Some(PathBuf::from(&carpeta)), obj, inf.fwhm);
@@ -267,7 +296,7 @@ async fn abrir(st: tauri::State<'_, Estado>, ruta: String) -> Result<Value, Stri
         let objeto = cab.get("OBJECT").cloned().unwrap_or_default();
         let n = cab.get("NCOMBINE").or(cab.get("STACKCNT")).cloned().unwrap_or_default();
         let informe = json!({ "objeto": objeto, "fichero": ruta, "usadas": n, "abierto": true });
-        let v = vista(&img, 0, None)?;
+        let v = vista(&img, true, None)?;
         let mut ss = s.lock().unwrap();
         nuevo_origen(&mut ss, img, None, informe.clone(), p.parent().map(|x| x.to_path_buf()), objeto, 4.0);
         Ok(json!({ "vista": v, "informe": informe }))
@@ -326,7 +355,9 @@ fn hacer_paso(app: &AppHandle, s: &mut Sesion, paso: usize, p: &Value, entrada: 
             } else {
                 [1.0, 1.0, 1.0]
             };
-            let g = [g[0] * num(p, "r", 1.0), g[1] * num(p, "g", 1.0), g[2] * num(p, "b", 1.0)];
+            // temperatura: − más azul, + más cálido; tinte: − más verde, + más magenta
+            let (tp, ti) = (num(p, "temperatura", 0.0), num(p, "tinte", 0.0));
+            let g = [g[0] * (0.45 * tp).exp(), g[1] * (-0.35 * ti).exp(), g[2] * (-0.45 * tp).exp()];
             procesar::aplicar_color(&mut img, g, num(p, "verde", 0.0));
             img
         }
@@ -395,7 +426,7 @@ fn hacer_paso(app: &AppHandle, s: &mut Sesion, paso: usize, p: &Value, entrada: 
                 brillo: num(p, "brillo", 0.0),
                 contraste: num(p, "contraste", 0.0),
                 saturacion: num(p, "saturacion", 1.2),
-                verde: num(p, "verde", 0.0),
+                verde: 0.0, // el tono verde se quita en el paso Color
                 curvas: ["rgb", "r", "g", "b"].map(|k| {
                     p.get("curvas")
                         .and_then(|c| c.get(k))
@@ -422,6 +453,9 @@ async fn aplicar(app: AppHandle, st: tauri::State<'_, Estado>, paso: usize, para
     tauri::async_runtime::spawn_blocking(move || {
         let mut ss = s.lock().unwrap();
         let entrada = ss.entrada(paso).cloned().ok_or("Primero apila o abre una imagen.")?;
+        if paso > LINEALES && ss.hechos[LINEALES].is_none() {
+            return Err("Primero haz el paso Estirado.".into());
+        }
         let est = match ss.estad[paso] {
             Some(e) => e,
             None => {
@@ -433,7 +467,8 @@ async fn aplicar(app: AppHandle, st: tauri::State<'_, Estado>, paso: usize, para
         ss.params[paso] = params.clone();
         let res = hacer_paso(&app, &mut ss, paso, &params, &entrada, est, 1.0, false, &parar)?;
         ss.limpiar_desde(paso + 1);
-        let v = vista(&res, paso, if paso < LINEALES { Some(procesar::estadisticas(&res)) } else { None })?;
+        let lineal = ss.lineal(paso);
+        let v = vista(&res, lineal, if lineal { Some(procesar::estadisticas(&res)) } else { None })?;
         ss.hechos[paso] = Some(res);
         avisar(&app, "", 1, 1);
         Ok(v)
@@ -449,6 +484,9 @@ async fn previa(app: AppHandle, st: tauri::State<'_, Estado>, paso: usize, param
     tauri::async_runtime::spawn_blocking(move || {
         let mut ss = s.lock().unwrap();
         let entrada = ss.entrada(paso).cloned().ok_or("Primero apila o abre una imagen.")?;
+        if paso > LINEALES && ss.hechos[LINEALES].is_none() {
+            return Err("Primero haz el paso Estirado.".into());
+        }
         if ss.estad[paso].is_none() {
             ss.estad[paso] = Some(procesar::estadisticas(&entrada));
         }
@@ -460,7 +498,7 @@ async fn previa(app: AppHandle, st: tauri::State<'_, Estado>, paso: usize, param
         let (red, f) = ss.reducidas[paso].clone().unwrap();
         let est = ss.estad[paso].unwrap();
         let res = hacer_paso(&app, &mut ss, paso, &params, &red, est, f as f32, true, &parar)?;
-        let out = if paso < LINEALES { procesar::vista_automatica(&res, procesar::estadisticas(&res)) } else { res };
+        let out = if ss.lineal(paso) { procesar::vista_automatica(&res, procesar::estadisticas(&res)) } else { res };
         Ok(json!({ "imagen": jpeg(&out, 88)?, "ancho": entrada.w, "alto": entrada.h }))
     })
     .await
@@ -474,19 +512,9 @@ async fn ver(st: tauri::State<'_, Estado>, paso: usize, modo: Option<String>, pr
     let s = st.s.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let ss = s.lock().unwrap();
-        let ultimo_antes = |hasta: usize| (1..hasta).rev().find(|i| ss.hechos[*i].is_some()).unwrap_or(0);
-        let imagen_de = |i: usize| if i == 0 { ss.origen.as_ref() } else { ss.hechos[i].as_ref() };
-        let p = match modo.as_deref().unwrap_or("actual") {
-            "original" => 0,
-            "antes" => {
-                // lo que se ve ahora: el paso hecho, la vista previa del paso (cuenta como hecho) o la entrada
-                let visto = if ss.hechos.get(paso).map_or(false, |x| x.is_some()) || previa.unwrap_or(false) { paso } else { ultimo_antes(paso) };
-                if visto == 0 { 0 } else { ultimo_antes(visto) }
-            }
-            _ => if ss.hechos.get(paso).map_or(false, |x| x.is_some()) { paso } else { ultimo_antes(paso) },
-        };
-        let img = imagen_de(p).ok_or("Sin imagen")?;
-        vista(img, p, None)
+        let p = ss.paso_visto(paso, modo.as_deref(), previa.unwrap_or(false));
+        let img = ss.imagen_de(p).ok_or("Sin imagen")?;
+        vista(img, ss.lineal(p), None)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -494,20 +522,19 @@ async fn ver(st: tauri::State<'_, Estado>, paso: usize, modo: Option<String>, pr
 
 /// Trozo a tamaño real (1:1) del paso, para mirar de cerca.
 #[tauri::command]
-async fn detalle(st: tauri::State<'_, Estado>, paso: usize, x: usize, y: usize, w: usize, h: usize) -> Result<Value, String> {
+async fn detalle(st: tauri::State<'_, Estado>, paso: usize, x: usize, y: usize, w: usize, h: usize, modo: Option<String>, previa: Option<bool>) -> Result<Value, String> {
     let s = st.s.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let ss = s.lock().unwrap();
-        let (img, p) = match ss.hechos.get(paso).and_then(|x| x.as_ref()) {
-            Some(i) => (i, paso),
-            None => (ss.entrada(paso).ok_or("Sin imagen")?, (1..paso).rev().find(|i| ss.hechos[*i].is_some()).unwrap_or(0)),
-        };
+        // el mismo trozo, también de «Antes» y «Original», para comparar a tamaño real
+        let p = ss.paso_visto(paso, modo.as_deref(), previa.unwrap_or(false));
+        let img = ss.imagen_de(p).ok_or("Sin imagen")?;
         let w = w.min(img.w);
         let h = h.min(img.h);
         let x = x.min(img.w - w);
         let y = y.min(img.h - h);
         let mut t = img.recortar(x, y, w, h);
-        if p < LINEALES {
+        if ss.lineal(p) {
             t = procesar::vista_automatica(&t, procesar::estadisticas(img));
         }
         Ok(json!({ "imagen": jpeg(&t, 92)?, "x": x, "y": y }))

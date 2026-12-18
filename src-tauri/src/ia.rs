@@ -380,7 +380,30 @@ pub fn corregir_fondo(img: &Imagen, fondo: &Imagen, dividir: bool) -> Imagen {
 }
 
 // ------------------------------------------------------------------ nitidez (deconvolución)
+/// Nitidez con la IA sobre el brillo (no color a color, que cambia el color de las estrellas) y pasada
+/// después a los tres colores en proporción. La imagen apilada es muy oscura (cielo ~0,0006): se sube a un
+/// nivel como el que espera la IA (cielo ~0,1) y luego se devuelve a su escala.
 pub fn nitidez(img: &Imagen, ruta: &Path, version: &str, estrellas: bool, fuerza: f32, fwhm: f32, parar: &AtomicBool, avance: Avance) -> Result<Imagen, String> {
+    let lum = img.luminancia();
+    let mut muestra: Vec<f32> = lum.iter().step_by(7).copied().collect();
+    let med = mediana(&mut muestra).max(1e-6);
+    let k = (0.1 / med).clamp(1.0, 2000.0);
+    let l = Imagen { w: img.w, h: img.h, c: 1, d: lum.iter().map(|v| v * k).collect() };
+    let l2 = nitidez_canales(&l, ruta, version, estrellas, fuerza, fwhm, parar, avance)?;
+    let mut out = img.clone();
+    let c = img.c;
+    let suelo = med * 0.05;
+    out.d.par_chunks_mut(c).zip(lum.par_iter().zip(l2.d.par_iter())).for_each(|(p, (a, b))| {
+        let nuevo = (b / k).max(0.0);
+        let r = (nuevo / a.max(suelo)).clamp(0.0, 20.0);
+        for v in p.iter_mut() {
+            *v = (*v * r).clamp(0.0, 1.0);
+        }
+    });
+    Ok(out)
+}
+
+fn nitidez_canales(img: &Imagen, ruta: &Path, version: &str, estrellas: bool, fuerza: f32, fwhm: f32, parar: &AtomicBool, avance: Avance) -> Result<Imagen, String> {
     let mut s = sesion(ruta)?;
     let fuerza = 0.95 * fuerza;
     let sg = fwhm / 2.355;
@@ -401,8 +424,12 @@ pub fn nitidez(img: &Imagen, ruta: &Path, version: &str, estrellas: bool, fuerza
         let mut norm = Vec::new();
         for t in 0..n {
             let tes = &lote[t * v * v * c..(t + 1) * v * v * c];
-            let minimo = tes.iter().cloned().fold(f32::INFINITY, f32::min);
-            let lg: Vec<f32> = tes.iter().map(|x| (x - minimo + 1e-5).ln()).collect();
+            // el mínimo, color a color (como GraXpert): con uno común las estrellas salen azuladas
+            let mut minimo = vec![f32::INFINITY; c];
+            for (i, x) in tes.iter().enumerate() {
+                minimo[i % c] = minimo[i % c].min(*x);
+            }
+            let lg: Vec<f32> = tes.iter().enumerate().map(|(i, x)| (x - minimo[i % c] + 1e-5).ln()).collect();
             let m = lg.iter().map(|x| *x as f64).sum::<f64>() / lg.len() as f64;
             let sd = (lg.iter().map(|x| (*x as f64 - m).powi(2)).sum::<f64>() / lg.len() as f64).sqrt().max(1e-6);
             norm.push((m as f32, sd as f32, minimo));
@@ -425,18 +452,20 @@ pub fn nitidez(img: &Imagen, ruta: &Path, version: &str, estrellas: bool, fuerza
         let (_, sal) = ejecutar(&mut s, entradas)?;
         let mut out = vec![0.0f32; n * v * v * c];
         for t in 0..n {
-            let (m, sd, minimo) = norm[t];
+            let (m, sd, ref minimo) = norm[t];
             for k in 0..c {
                 let base = (t * c + k) * v * v;
                 for i in 0..v * v {
                     let x = planos[base + i] - sal[base + i];
-                    out[t * v * v * c + i * c + k] = (x * sd / 0.1 + m).exp() + minimo - 1e-5;
+                    out[t * v * v * c + i * c + k] = (x * sd / 0.1 + m).exp() + minimo[k] - 1e-5;
                 }
             }
         }
         Ok(out)
     })?;
     let mut out = res;
-    out.recortar_valores();
+    for v in out.d.iter_mut() {
+        *v = v.max(0.0);
+    }
     Ok(out)
 }

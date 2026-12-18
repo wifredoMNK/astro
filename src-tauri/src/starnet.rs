@@ -82,12 +82,29 @@ pub fn quitar(img: &Imagen, exe: &Path, trabajo: &Path, paso: u32, parar: &Atomi
         .spawn()
         .map_err(|e| format!("No se pudo arrancar StarNet2: {e}"))?;
     let mut texto = String::new();
+    // las líneas de StarNet2 se leen aparte, para que «Parar» haga caso al momento aunque no escriba nada
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
     if let Some(so) = hijo.stdout.take() {
-        for l in BufReader::new(so).lines().map_while(Result::ok) {
-            if parar.load(Ordering::Relaxed) {
-                let _ = hijo.kill();
-                return Err("Parado.".into());
+        std::thread::spawn(move || {
+            for l in BufReader::new(so).lines().map_while(Result::ok) {
+                if tx.send(l).is_err() {
+                    break;
+                }
             }
+        });
+    }
+    loop {
+        if parar.load(Ordering::Relaxed) {
+            let _ = hijo.kill();
+            let _ = hijo.wait();
+            return Err("Parado.".into());
+        }
+        let l = match rx.recv_timeout(std::time::Duration::from_millis(150)) {
+            Ok(l) => l,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(_) => break,
+        };
+        {
             if l.starts_with('{') {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&l) {
                     let c = v["current"].as_u64().unwrap_or(0) as usize;
