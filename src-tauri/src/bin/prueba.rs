@@ -23,6 +23,7 @@ fn main() {
     }, &parar).unwrap();
     let i = &r.informe;
     eprintln!("usadas {} de {} | ref {} | fwhm {:.2} | rechazo {:.2}% | {:.0} s | dark {}", i.usadas, i.total, i.referencia, i.fwhm, i.rechazados_pct, i.segundos, i.dark);
+    eprintln!("filtros: {:?}", i.filtros);
     for (n, m) in i.descartadas.iter().take(8) { eprintln!("  descartada {n}: {m}"); }
     let (x0, y0, w, h) = apilar::recorte_automatico(&r.cobertura, r.imagen.w, r.imagen.h, 0.9);
     eprintln!("recorte {x0},{y0} {w}x{h}");

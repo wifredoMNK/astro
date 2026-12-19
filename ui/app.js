@@ -45,7 +45,7 @@ delete P.apilar.carpetas;
 delete P.apilar.filtros;
 if (!Array.isArray(P.apilar.fuera)) P.apilar.fuera = [];
 if (!P.apilar.filtroGrupo || typeof P.apilar.filtroGrupo !== "object") P.apilar.filtroGrupo = {};
-const FILTROS = [["normal", "Normal (color)"], ["doble", "Doble banda (Hα + OIII)"], ["ha", "Solo Hα"], ["oiii", "Solo OIII"], ["sii", "Solo SII"]];
+const FILTROS = [["normal", "Normal (color)"], ["doble", "Doble banda (Hα + OIII)"], ["doble_s", "Doble banda (SII + OIII)"], ["ha", "Solo Hα"], ["oiii", "Solo OIII"], ["sii", "Solo SII"]];
 const raiz = () => (P.apilar.carpeta || "").trim();
 let explorado = null; // lo que hay en la carpeta elegida: { grupos, apilados }
 let explorando = false;

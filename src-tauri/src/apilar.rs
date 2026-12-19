@@ -47,7 +47,8 @@ pub struct Opciones {
     /// "permisiva", "normal" o "estricta"
     pub exigencia: String,
     pub kappa: f32,
-    /// Filtro de cada carpeta: "normal", "doble", "ha", "oiii" o "sii" (vacío = el de su cabecera).
+    /// Filtro de cada carpeta: "normal", "doble" (Hα + OIII), "doble_s" (SII + OIII), "ha", "oiii" o "sii"
+    /// (vacío = el de su cabecera).
     #[serde(default)]
     pub filtros: Vec<String>,
     /// Cómo se juntan filtros distintos: "natural", "hoo" o "sho" (vacío = el que encaje).
@@ -61,8 +62,11 @@ pub fn tipo_de_filtro(nombre: &str) -> &'static str {
     let tiene = |v: &[&str]| v.iter().any(|x| n.contains(x));
     let ha = tiene(&["HA", "H-A", "HALPHA", "H-ALPHA"]);
     let o3 = tiene(&["OIII", "O3", "O-III"]);
-    if tiene(&["SII", "S2", "S-II"]) && !ha && !o3 {
+    let s2 = tiene(&["SII", "S2", "S-II"]);
+    if s2 && !ha && !o3 {
         "sii"
+    } else if s2 && o3 && !ha {
+        "doble_s"
     } else if ha && o3 || tiene(&["LP", "DUAL", "L-E", "L-X", "L-U", "NBZ", "ALP", "UHC", "QUAD", "TRI", "DOBLE"]) {
         "doble"
     } else if ha {
@@ -78,6 +82,7 @@ pub fn tipo_de_filtro(nombre: &str) -> &'static str {
 pub fn nombre_de_filtro(t: &str) -> &'static str {
     match t {
         "doble" => "doble banda",
+        "doble_s" => "doble banda SII",
         "ha" => "Hα",
         "oiii" => "OIII",
         "sii" => "SII",
@@ -826,7 +831,7 @@ pub fn apilar(op: &Opciones, avisar: &(dyn Fn(Progreso) + Sync), parar: &AtomicB
 
 /// Junta los apilados de filtros distintos (ya alineados entre sí) en una imagen en color.
 /// De cada filtro se saca lo que deja pasar: el normal da rojo, verde y azul; el de doble banda, el hidrógeno (Hα,
-/// en el rojo) y el oxígeno (OIII, en el verde y el azul). Cada canal se iguala de brillo y se reparte según la paleta.
+/// en el rojo) y el oxígeno (OIII, en el verde y el azul); el de doble banda SII, el azufre en el rojo y el oxígeno. Cada canal se iguala de brillo y se reparte según la paleta.
 fn combinar(grupos: Vec<(String, Imagen)>, paleta: &str) -> (Imagen, String) {
     let (w, h) = (grupos[0].1.w, grupos[0].1.h);
     let np = w * h;
@@ -849,6 +854,10 @@ fn combinar(grupos: Vec<(String, Imagen)>, paleta: &str) -> (Imagen, String) {
         match t.as_str() {
             "doble" => {
                 sumar(3, plano(im, 0));
+                sumar(4, gb(im));
+            }
+            "doble_s" => {
+                sumar(5, plano(im, 0));
                 sumar(4, gb(im));
             }
             "ha" => sumar(3, plano(im, 0)),
@@ -896,6 +905,7 @@ fn combinar(grupos: Vec<(String, Imagen)>, paleta: &str) -> (Imagen, String) {
         "hoo" | "sho" => paleta,
         "natural" if rgb => "natural",
         _ if rgb => "natural",
+        _ if sii => "sho",
         _ => "hoo",
     };
     let mut img = Imagen::nueva(w, h, 3);
@@ -911,8 +921,9 @@ fn combinar(grupos: Vec<(String, Imagen)>, paleta: &str) -> (Imagen, String) {
         }
         "natural" => {
             let (r, g, b) = (ch[0].take().unwrap(), ch[1].take().unwrap(), ch[2].take().unwrap());
+            let s2 = ch[5].take(); // el azufre también es rojo
             d.par_chunks_mut(3).enumerate().for_each(|(i, p)| {
-                p[0] = r[i].max(ha[i]);
+                p[0] = r[i].max(ha[i]).max(s2.as_ref().map(|s| s[i]).unwrap_or(0.0));
                 p[1] = g[i].max(0.5 * o3[i]);
                 p[2] = b[i].max(o3[i]);
             });
