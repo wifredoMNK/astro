@@ -10,7 +10,7 @@ No tocar nada hasta que se diga que se empiece. Ni instaladores nuevos hasta que
 - **Paleta Hubble como la de Wifredo** (nebulosa hecha con DSPX y Claude): igualar cada gas por separado, verde a
   dorado y estrellas sin tinte magenta. Hace falta que pase los FIT de esa nebulosa para comparar.
 
-## Hecho el 19/12/2026
+## Hechos en la 0.4.1 (19/12/2026)
 
 - **Conexión MCP**: una IA (Claude u otra) maneja Astro desde su chat con la cuenta del usuario: estado, ver la imagen
   (también un trozo a tamaño real), elegir carpeta y apilar, abrir un FIT, ir a un paso, mover mandos, aplicar, esperar,
