@@ -2,9 +2,14 @@
 
 No tocar nada hasta que se diga que se empiece. Ni instaladores nuevos hasta que termine sus pruebas.
 
-## Pendientes
+## Pendientes (para más adelante, no empezar sin que se pida)
 
-Nada por ahora.
+- **Botón «Que lo ajuste Claude»** (19/12/2026): como el de GestXop, con una clave de API de pago que se pega en Astro
+  y se guarda en el equipo (nunca en el instalador ni en el repositorio); sin clave no sale el botón. Astro manda una
+  vista reducida, Claude devuelve los valores de los mandos y se repite hasta que quede bien. Alternativa sin pagar
+  aparte: que Claude maneje Astro desde su chat (conexión como la de PhotoCraft), con la cuenta del usuario.
+- **Paleta Hubble como la de Wifredo** (nebulosa hecha con DSPX y Claude): igualar cada gas por separado, verde a
+  dorado y estrellas sin tinte magenta. Hace falta que pase los FIT de esa nebulosa para comparar.
 
 ## Hechos en la 0.4.0 (18/12/2026)
 
