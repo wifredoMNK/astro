@@ -55,4 +55,4 @@ npx tauri build --bundles nsis --target x86_64-pc-windows-msvc --config src-taur
 
 `src-tauri/src/bin/`: `prueba` (apilar), `ia_prueba` (IA en un recorte), `cadena` (todos los pasos, JPG de cada uno).
 Repositorio **público**: github.com/wifredoMNK/astro (commits con el correo anónimo de GitHub). Los instaladores van como
-«release» (v0.1.0 … v0.4.1), no en el repositorio. El Mac necesita un Mac o un runner macOS de GitHub Actions.
+«release» (v0.1.0 … v0.4.2), no en el repositorio. El Mac necesita un Mac o un runner macOS de GitHub Actions.

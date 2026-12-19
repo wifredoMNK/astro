@@ -10,6 +10,12 @@ No tocar nada hasta que se diga que se empiece. Ni instaladores nuevos hasta que
 - **Paleta Hubble como la de Wifredo** (nebulosa hecha con DSPX y Claude): igualar cada gas por separado, verde a
   dorado y estrellas sin tinte magenta. Hace falta que pase los FIT de esa nebulosa para comparar.
 
+## Hechos en la 0.4.2 (19/12/2026)
+
+- **Giro de meridiano**: con montura ecuatorial, las tomas de después del giro salen giradas 180° y no se alineaban
+  (de 137, solo 14 apiladas). Ahora se prueba cada toma derecha y girada 90°, 180° y 270°, y se queda la que empareja
+  más estrellas (`alinear::emparejar`).
+
 ## Hechos en la 0.4.1 (19/12/2026)
 
 - **Conexión MCP**: una IA (Claude u otra) maneja Astro desde su chat con la cuenta del usuario: estado, ver la imagen
