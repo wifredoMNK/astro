@@ -131,6 +131,7 @@ const TXT = {
   "Normal (color)": ["Normal (colour)", "Normal (couleur)", "Normale (colore)", "Normal (Farbe)"],
   "Doble banda (Hα + OIII)": ["Dual band (Hα + OIII)", "Double bande (Hα + OIII)", "Doppia banda (Hα + OIII)", "Dualband (Hα + OIII)"],
   "Doble banda (SII + OIII)": ["Dual band (SII + OIII)", "Double bande (SII + OIII)", "Doppia banda (SII + OIII)", "Dualband (SII + OIII)"],
+  "La IA está manejando Astro": ["The AI is driving Astro", "L’IA pilote Astro", "L’IA sta usando Astro", "Die KI steuert Astro"],
   "Solo Hα": ["Hα only", "Hα seul", "Solo Hα", "Nur Hα"],
   "Solo OIII": ["OIII only", "OIII seul", "Solo OIII", "Nur OIII"],
   "Solo SII": ["SII only", "SII seul", "Solo SII", "Nur SII"],

@@ -88,7 +88,9 @@ function duracion(seg) {
   if (m < 60) return `${m} min ${s} s`;
   return `${Math.floor(m / 60)} h ${m % 60} min`;
 }
+let ultimoAviso = null; // para contarle a la IA si algo ha salido mal
 function aviso(txt, bien = false) {
+  ultimoAviso = { txt: String(txt), bien, t: Date.now() };
   const a = $("aviso");
   a.textContent = tr(txt);
   a.className = "aviso" + (bien ? " bien" : "");
@@ -120,8 +122,10 @@ function esperar(si, fase = "Trabajando…") {
   document.querySelectorAll(".nav button").forEach((b) => (b.disabled = si));
 }
 let fantasma = false; // espera que no lanzó esta ventana (se recargó a mitad de un trabajo)
+let ultimoProgreso = null;
 T.event.listen("progreso", async (e) => {
   const p = e.payload;
+  ultimoProgreso = p.fase ? p : null;
   if (!p.fase) {
     if (fantasma) { fantasma = false; esperar(false); await refrescar(); pintar(); verPaso(actual); }
     return;
@@ -606,18 +610,21 @@ async function irA(i) {
   await verPaso(i);
 }
 
-let previaN = 0, previaT = null;
+let previaN = 0, previaT = null, previaPend = false;
 function previaPronto() {
   clearTimeout(previaT);
-  previaT = setTimeout(async () => {
+  previaPend = true;
+  previaT = setTimeout(previaYa, 90);
+}
+async function previaYa() {
+  clearTimeout(previaT);
+  const n = ++previaN;
+  try {
     if (!est.hay_origen || ocupado) return;
-    const n = ++previaN;
-    try {
-      const v = await invoke("previa", { paso: actual, params: P[PASOS[actual].id], estirado: P.estirar });
-      if (n === previaN && !ocupado) { mostrar(v); vistaEsPrevia = true; }
-      if (v.reestirado) { await refrescar(); pintar(); } // el Estirado se ha hecho solo: su ✓ y lo de después
-    } catch (e) { /* se verá al aplicar */ }
-  }, 90);
+    const v = await invoke("previa", { paso: actual, params: P[PASOS[actual].id], estirado: P.estirar });
+    if (n === previaN && !ocupado) { mostrar(v); vistaEsPrevia = true; }
+    if (v.reestirado) { await refrescar(); pintar(); } // el Estirado se ha hecho solo: su ✓ y lo de después
+  } catch (e) { /* se verá al aplicar */ } finally { if (n === previaN) previaPend = false; }
 }
 
 // Estrellas: StarNet2 se pasa nada más entrar (tarda un poco); luego los mandos se ven al momento
@@ -626,21 +633,24 @@ function faltaStarnet(id) {
 }
 
 // el color se aplica a la imagen entera al mover un mando: tarda muy poco
-let colorT = null, colorN = 0;
+let colorT = null, colorN = 0, colorPend = false;
 function colorPronto() {
   clearTimeout(colorT);
-  colorT = setTimeout(async () => {
+  colorPend = true;
+  colorT = setTimeout(colorYa, 120);
+}
+async function colorYa() {
+  clearTimeout(colorT);
+  const n = ++colorN;
+  try {
     if (!est.hay_origen || ocupado || PASOS[actual].id !== "color") return;
-    const n = ++colorN;
-    try {
-      const v = await invoke("aplicar", { paso: IDX.color, params: P.color, estirado: P.estirar });
-      if (n !== colorN) return;
-      sucio.delete(IDX.color);
-      await refrescar();
-      mostrar(v);
-      pintarMarcas();
-    } catch (e) { aviso(e); }
-  }, 120);
+    const v = await invoke("aplicar", { paso: IDX.color, params: P.color, estirado: P.estirar });
+    if (n !== colorN) return;
+    sucio.delete(IDX.color);
+    await refrescar();
+    mostrar(v);
+    pintarMarcas();
+  } catch (e) { aviso(e); } finally { if (n === colorN) colorPend = false; }
 }
 // solo los círculos de hecho / rehacer, sin rehacer los mandos (para no cortar el arrastre)
 function pintarMarcas() {
@@ -850,6 +860,246 @@ $("idioma").onchange = (e) => {
   pintar();
 };
 
+// ---------------------------------------------------------------- una IA maneja Astro (MCP: src-tauri/src/mcp.rs)
+// Cada orden se hace con los mismos botones y mandos que usa el usuario, para que vea lo que hace la IA.
+const MANDOS = {
+  recortar: { auto: "si", margen: [0, 15] },
+  fondo: { metodo: ["ia", "poli", "no"], suavizado: [0, 1], grado: [1, 4, 1], dividir: "si" },
+  color: { auto: "si", temperatura: [-1, 1], tinte: [-1, 1], verde: [0, 1] },
+  nitidez: { metodo: ["no", "estrellas", "objeto", "ambos"], fuerza: [0, 1], fwhm: [1, 10] },
+  ruido: { activo: "si", fuerza: [0, 1] },
+  estirar: { fondo: [0.05, 0.4], fuerza: [0, 300], nucleo: [0, 1], negro: [1, 5] },
+  estrellas: { modo: ["igual", "reducir", "quitar"], tamano: [0, 4], intensidad: [0, 1.5] },
+  ajustes: { brillo: [-1, 1], contraste: [-1, 1], saturacion: [0, 3], negro: [0, 0.3], curvas: "curvas" },
+};
+const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+const libre = () => !ocupado && !previaPend && !colorPend && !explorando;
+async function esperaLibre(ms) {
+  const fin = Date.now() + ms;
+  await dormir(30);
+  while (!libre() && Date.now() < fin) await dormir(200);
+  return libre();
+}
+const hastaLibre = async () => { while (!libre()) await dormir(200); };
+const comoVa = () => (ultimoProgreso ? ultimoProgreso.fase + (ultimoProgreso.total > 1 ? ` (${ultimoProgreso.hecho} de ${ultimoProgreso.total})` : "") : "trabajando");
+const errorDesde = (t0) => (ultimoAviso && !ultimoAviso.bien && ultimoAviso.t >= t0 ? ultimoAviso.txt : null);
+// la imagen, más pequeña: basta para decidir y la IA la recibe antes
+function reducida(src, lado = 1200) {
+  return new Promise((ok, mal) => {
+    const im = new Image();
+    im.onload = () => {
+      const f = Math.min(1, lado / Math.max(im.naturalWidth, im.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.round(im.naturalWidth * f);
+      c.height = Math.round(im.naturalHeight * f);
+      c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+      ok(c.toDataURL("image/jpeg", 0.85).split(",")[1]);
+    };
+    im.onerror = () => mal("No se puede leer la imagen.");
+    im.src = src;
+  });
+}
+const imagenVista = async () => (vistaActual ? reducida(vistaActual.imagen) : undefined);
+const conImagen = (texto) => async () => ({ texto, imagen: await imagenVista() });
+// lo que tarda más de 45 s sigue trabajando: la IA pregunta luego con «esperar»
+let ultimoTrabajo = 0;
+async function trabajo(prom, alAcabar) {
+  const t0 = (ultimoTrabajo = Date.now());
+  const acabado = await Promise.race([prom.then(() => true), dormir(45000).then(() => false)]);
+  if (!acabado) return { texto: `Sigue trabajando: ${comoVa()}. Llama a «esperar».` };
+  const e = errorDesde(t0);
+  if (e) throw e;
+  return alAcabar ? alAcabar() : { texto: "Hecho." };
+}
+function estadoIA() {
+  return {
+    paso_actual: PASOS[actual].id,
+    pasos: PASOS.map((p, i) => ({ paso: p.id, nombre: p.nombre, hecho: i === 0 ? est.hay_origen : !!est.hechos[i], cambiado_sin_aplicar: sucio.has(i) || undefined })),
+    hay_imagen: est.hay_origen,
+    tamano: vistaActual ? `${vistaActual.ancho} × ${vistaActual.alto}` : null,
+    objeto: est.nombre || null,
+    apilado: est.informe || null,
+    mandos: Object.fromEntries(Object.keys(MANDOS).map((k) => [k, P[k]])),
+    carpeta: raiz() || null,
+    grupos: explorado ? gruposDelObjeto().map((g) => ({ clave: g.clave, fecha: g.fecha, imagenes: g.fotos, exposicion_s: g.exposicion,
+      filtro: filtroDe(g), filtro_en_la_imagen: g.filtro || null, dark: g.darks ? g.sitio_dark || "el suyo" : "sin dark", usado: usado(g) })) : null,
+    ia_instalada: Object.fromEntries(Object.entries(est.modelos || {}).map(([k, v]) => [k, !!v])),
+    starnet_instalado: !!est.starnet,
+    trabajando: ocupado ? comoVa() : false,
+  };
+}
+function curvasIA(c) {
+  if (!c || typeof c !== "object") throw "curvas va con { rgb, r, g, b: [[x, y], …] }.";
+  const out = JSON.parse(JSON.stringify(P.ajustes.curvas));
+  for (const [k, pts] of Object.entries(c)) {
+    if (!out[k]) throw `Curva desconocida: ${k} (rgb, r, g o b).`;
+    if (!Array.isArray(pts) || pts.length < 2 || pts.some((q) => !Array.isArray(q) || q.length !== 2 || q.some((n) => typeof n !== "number" || !isFinite(n))))
+      throw `La curva ${k} va con dos puntos o más, [x, y] de 0 a 1.`;
+    out[k] = pts.map(([x, y]) => [Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y))]).sort((a, b) => a[0] - b[0]);
+  }
+  return out;
+}
+const SIEMPRE = new Set(["estado", "ver_imagen", "esperar", "parar"]); // se pueden pedir mientras trabaja
+const ORDENES = {
+  async estado() {
+    if (!ocupado) await refrescar(); // mientras trabaja, el programa no contesta hasta acabar
+    return { texto: JSON.stringify(estadoIA(), null, 1) };
+  },
+  async ver_imagen(a) {
+    if (!est.hay_origen) throw "Todavía no hay imagen: apila o abre un FIT.";
+    await esperaLibre(5000);
+    const modo = a.modo || "actual";
+    if (ocupado && (a.zona || modo !== "actual")) throw `Astro está trabajando (${comoVa()}): de momento solo se puede ver la imagen tal como está.`;
+    if (a.zona) {
+      const z = a.zona, w = Math.min(1200, Math.max(16, z.ancho | 0)), h = Math.min(1200, Math.max(16, z.alto | 0));
+      const r = await invoke("detalle", { paso: actual, x: Math.max(0, z.x | 0), y: Math.max(0, z.y | 0), w, h, modo, previa: vistaEsPrevia });
+      return { texto: `Trozo a tamaño real desde (${r.x}, ${r.y}), ${w} × ${h}; paso ${PASOS[actual].id}, ${modo}.`, imagen: r.imagen.split(",")[1] };
+    }
+    let src;
+    if (modo === "actual") {
+      if (!vistaActual) throw "No hay imagen a la vista.";
+      src = vistaActual.imagen;
+    } else src = (await invoke("ver", { paso: actual, modo, previa: vistaEsPrevia })).imagen;
+    return { texto: `Paso ${PASOS[actual].id}, ${modo}${vistaActual ? `; la imagen completa mide ${vistaActual.ancho} × ${vistaActual.alto}` : ""}.`, imagen: await reducida(src) };
+  },
+  async explorar_carpeta(a) {
+    if (!a.carpeta) throw "Falta la carpeta.";
+    if (actual !== 0) await irA(0);
+    Object.assign(P.apilar, { origen: "carpetas", carpeta: String(a.carpeta).trim(), fuera: [], filtroGrupo: {}, objeto: "" });
+    guardarParams();
+    const t0 = Date.now();
+    await explorarCarpeta();
+    const e = errorDesde(t0);
+    if (e) throw e;
+    const os = objetos();
+    return { texto: JSON.stringify({ carpeta: raiz(), objetos: os.length > 1 ? os : undefined, objeto: objetoElegido() || os[0] || "",
+      grupos: estadoIA().grupos, apilados_antes: (explorado && explorado.apilados) || [] }, null, 1) };
+  },
+  async apilar(a) {
+    if (!raiz()) throw "Elige antes la carpeta con «explorar_carpeta».";
+    if (actual !== 0) await irA(0);
+    P.apilar.origen = "carpetas";
+    if (!explorado) await explorarCarpeta();
+    if (a.objeto != null) P.apilar.objeto = a.objeto;
+    if (Array.isArray(a.fuera)) P.apilar.fuera = a.fuera.map(String);
+    if (a.filtros && typeof a.filtros === "object") {
+      for (const [k, v] of Object.entries(a.filtros)) {
+        if (!FILTROS.some(([f]) => f === v)) throw `Filtro desconocido: ${v}.`;
+        P.apilar.filtroGrupo[k] = v;
+      }
+    }
+    if (a.paleta != null) P.apilar.paleta = a.paleta;
+    if (a.darks != null) P.apilar.darks = a.darks;
+    if (a.exigencia) P.apilar.exigencia = a.exigencia;
+    guardarParams();
+    pintar();
+    return trabajo(hacerApilar(), async () => {
+      const i = est.informe || {};
+      return { texto: `Apilado: ${i.usadas} de ${i.total} imágenes, ${Math.round(i.minutos || 0)} min${i.filtros ? `, filtros ${i.filtros}` : ""}, estrellas de ${(i.fwhm || 0).toFixed(1)} px; guardado como ${i.fichero}.`, imagen: await imagenVista() };
+    });
+  },
+  async abrir_fit(a) {
+    if (!a.ruta) throw "Falta la ruta del FIT.";
+    if (actual !== 0) await irA(0);
+    return trabajo(abrirFit(String(a.ruta)), async () => ({ texto: `Abierto ${a.ruta}.`, imagen: await imagenVista() }));
+  },
+  async ir_a_paso(a) {
+    const i = IDX[a.paso];
+    if (i === undefined) throw `Paso desconocido: ${a.paso}.`;
+    await irA(i);
+    if (!(await esperaLibre(45000))) return { texto: `Sigue trabajando: ${comoVa()}. Llama a «esperar».` };
+    return { texto: `En el paso ${a.paso}.`, imagen: await imagenVista() };
+  },
+  async ajustar(a) {
+    const id = a.paso, m = MANDOS[id];
+    if (!m) throw `Ese paso no tiene mandos: ${id}.`;
+    const valores = a.valores || {};
+    const nuevo = {};
+    for (const [k, x] of Object.entries(valores)) {
+      const r = m[k];
+      if (!r) throw `«${k}» no es un mando de ${id}. Los suyos: ${Object.keys(m).join(", ")}.`;
+      if (r === "si") { if (typeof x !== "boolean") throw `${k} va con true o false.`; nuevo[k] = x; }
+      else if (r === "curvas") nuevo[k] = curvasIA(x);
+      else if (typeof r[0] === "string") { if (!r.includes(x)) throw `${k} va con ${r.join(", ")}.`; nuevo[k] = x; }
+      else {
+        if (typeof x !== "number" || !isFinite(x)) throw `${k} va con un número de ${r[0]} a ${r[1]}.`;
+        const v = Math.min(r[1], Math.max(r[0], x));
+        nuevo[k] = r[2] ? Math.round(v) : v;
+      }
+    }
+    const i = IDX[id];
+    const t0 = Date.now();
+    // primero los valores y luego al paso: así entra ya con ellos (y no pasa StarNet si se dejan las estrellas)
+    Object.assign(P[id], nuevo);
+    sucio.add(i);
+    guardarParams();
+    if (i !== actual) await irA(i);
+    else pintar();
+    if (ocupado) return trabajo(hastaLibre(), conImagen(`Puestos: ${JSON.stringify(P[id])}. Vista previa:`));
+    if (id === "color") await colorYa();
+    else if (faltaStarnet(id)) return trabajo(aplicar(i), conImagen(`Puestos: ${JSON.stringify(P[id])}. StarNet2 pasado; vista previa:`));
+    else if (AL_MOMENTO.has(id) || (id === "fondo" && P.fondo.metodo === "poli")) await previaYa();
+    else return { texto: `Puestos: ${JSON.stringify(P[id])}. Este paso no se ve hasta aplicarlo: «aplicar» con paso «${id}».` };
+    const e = errorDesde(t0);
+    if (e) throw e;
+    return { texto: `Puestos: ${JSON.stringify(P[id])}. Vista previa (sin aplicar todavía, salvo en color):`, imagen: await imagenVista() };
+  },
+  async aplicar(a) {
+    const i = IDX[a.paso];
+    if (!MANDOS[a.paso]) throw `Ese paso no se aplica: ${a.paso}.`;
+    if (!est.hay_origen) throw "Todavía no hay imagen: apila o abre un FIT.";
+    if (i !== actual) await irA(i);
+    if (!(await esperaLibre(45000))) return { texto: `Sigue trabajando: ${comoVa()}. Llama a «esperar».` };
+    return trabajo(aplicar(i, true), conImagen(`Hecho el paso ${a.paso}.`));
+  },
+  async esperar() {
+    if (!(await esperaLibre(45000))) return { texto: `Sigue trabajando: ${comoVa()}.` };
+    const e = ultimoTrabajo && errorDesde(ultimoTrabajo);
+    if (e) return { texto: `Ha terminado con un error: ${e}` };
+    await refrescar();
+    return { texto: `Libre. Paso ${PASOS[actual].id}.`, imagen: est.hay_origen ? await imagenVista() : undefined };
+  },
+  async parar() {
+    await invoke("parar");
+    return { texto: "Parado." };
+  },
+  async guardar(a) {
+    if (!est.hay_origen) throw "No hay imagen que guardar.";
+    if (actual !== IDX.exportar) await irA(IDX.exportar);
+    const e = P.exportar;
+    if (a.carpeta) e.carpeta = String(a.carpeta);
+    if (a.nombre) e.nombre = String(a.nombre);
+    if (Array.isArray(a.formatos)) e.formatos = a.formatos.filter((f) => ["jpg", "tif", "png", "fit"].includes(f));
+    if (typeof a.capas === "boolean") e.capas = a.capas;
+    pintar();
+    return trabajo(guardar(), () => ({ texto: `Guardado: ${(guardados || []).join(", ")}` }));
+  },
+};
+const insignia = document.createElement("div");
+insignia.className = "ia-insignia";
+insignia.hidden = true;
+visor.appendChild(insignia);
+function avisoIA() {
+  insignia.textContent = t("La IA está manejando Astro");
+  insignia.hidden = false;
+  clearTimeout(avisoIA.t);
+  avisoIA.t = setTimeout(() => (insignia.hidden = true), 15000);
+}
+const escuchaIA = T.event.listen("mcp", async (e) => {
+  const { id, accion, args } = e.payload;
+  avisoIA();
+  let r;
+  try {
+    const f = ORDENES[accion];
+    if (!f) throw `Orden desconocida: ${accion}.`;
+    if (ocupado && !SIEMPRE.has(accion)) throw `Astro está trabajando (${comoVa()}). Llama a «esperar».`;
+    r = { ok: true, ...(await f(args || {})) };
+  } catch (x) {
+    r = { ok: false, error: String((x && x.message) || x) };
+  }
+  invoke("mcp_respuesta", { id, resultado: r });
+});
+
 (async () => {
   await elegirIdioma();
   textosFijos();
@@ -861,4 +1111,6 @@ $("idioma").onchange = (e) => {
   actual = est.hay_origen && g < PASOS.length ? g : 0;
   pintar();
   verPaso(actual);
+  await escuchaIA;
+  invoke("mcp_lista"); // ya se le pueden dar órdenes
 })();

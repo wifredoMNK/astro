@@ -31,6 +31,12 @@ Rust + Tauri 2; la pantalla es HTML/JS plano en `ui/`. Investigación previa: [d
 - **Carpeta del dark opcional** (18/12/2026): si se elige, manda sobre el master dark de la carpeta de imágenes;
   varias imágenes de dark sueltas se juntan en una.
 
+- **Una IA lo maneja por MCP** (19/12/2026): `astro --mcp` es el enlace (MCP por la entrada y salida estándar) y la
+  puerta va dentro de Astro abierto (`src-tauri/src/mcp.rs`, solo 127.0.0.1:47811, `ASTRO_PUERTO` lo cambia). Cada orden
+  la hace la pantalla con sus propios botones y mandos (`ORDENES` en `ui/app.js`), a la vista del usuario; lo que tarda
+  más de 45 s sigue y se pregunta con «esperar». Un mando o paso nuevo se añade también a `MANDOS` (app.js) y a la
+  descripción de «ajustar» (mcp.rs). Usa la cuenta del usuario de la IA: nada de claves de pago dentro de Astro.
+
 ## Imágenes de prueba
 
 **No se nombra ninguna marca de telescopio** (18/12/2026): el programa vale para cualquiera, en pantalla, en el

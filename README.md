@@ -33,6 +33,22 @@ Spanish: the installer uses your Windows language, and you can switch it inside 
 - **StarNet2** ([starnetastro.com](https://www.starnetastro.com)): no se puede repartir; Astro usa el instalado o
   descarga su instalador oficial.
 
+## Que lo maneje una IA (MCP)
+
+Astro lleva una conexión **MCP** para que una IA —Claude u otra que la entienda— lo maneje como lo harías tú: abre o
+apila las imágenes, mira la vista previa de cada paso, mueve los mandos, aplica y guarda. Lo hace en la ventana de
+Astro, a la vista (arriba a la derecha sale «La IA está manejando Astro»). Funciona con tu propia cuenta de la IA, sin
+claves ni pagos aparte.
+
+En la aplicación de Claude para el ordenador, en su fichero de configuración (`claude_desktop_config.json`):
+
+```json
+{ "mcpServers": { "astro": { "command": "C:\\Users\\<usuario>\\AppData\\Local\\Astro\\astro.exe", "args": ["--mcp"] } } }
+```
+
+Solo escucha en el propio ordenador (127.0.0.1, puerto 47811) y solo mientras Astro está abierto; si está cerrado, la
+IA lo abre. *English:* Astro includes an MCP server (`astro --mcp`) so an AI assistant can drive it.
+
 ## Compilar
 
 Rust y Node. `npm install`, luego `npx tauri dev` para probar y `npx tauri build --bundles nsis` para el instalador.

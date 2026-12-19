@@ -5,6 +5,7 @@ pub mod estrellas;
 pub mod fits;
 pub mod ia;
 pub mod imagen;
+pub mod mcp;
 pub mod procesar;
 pub mod starnet;
 
@@ -698,10 +699,12 @@ pub fn run() {
             if let Ok(d) = app.path().app_data_dir() {
                 ia::fijar_carpeta(d.join("modelos"));
             }
+            mcp::abrir_puerta(app.handle().clone());
             Ok(())
         })
         .manage(Estado { s: Arc::new(Mutex::new(ses)), parar: Arc::new(AtomicBool::new(false)) })
-        .invoke_handler(tauri::generate_handler![estado, idioma_instalado, contar, explorar, contar_darks, apilar, abrir, aplicar, previa, ver, detalle, parar, exportar, instalar_starnet, descargar_ia, reiniciar, mostrar_carpeta])
+        .manage(mcp::Puerta::default())
+        .invoke_handler(tauri::generate_handler![estado, idioma_instalado, contar, explorar, contar_darks, apilar, abrir, aplicar, previa, ver, detalle, parar, exportar, instalar_starnet, descargar_ia, reiniciar, mostrar_carpeta, mcp::mcp_respuesta, mcp::mcp_lista])
         .run(tauri::generate_context!())
         .expect("error al arrancar");
 }

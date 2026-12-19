@@ -118,3 +118,8 @@ button.reini:hover { color: var(--texto); border-color: #4b5560; }
 .grupo.fuera { opacity: 0.45; }
 .grupo .marca { display: block; font-size: 12px; margin-bottom: 4px; }
 .grupo .sitio { font-size: 11px; color: var(--suave); margin: 3px 0 0; word-break: break-all; }
+
+/* la IA está manejando Astro (MCP) */
+.ia-insignia { position: absolute; top: 14px; right: 14px; z-index: 6; background: #13233a; border: 1px solid #539bf5; color: #cfe3ff;
+  padding: 4px 12px; border-radius: 14px; font-size: 12px; pointer-events: none; }
+.ia-insignia[hidden] { display: none; }
