@@ -112,10 +112,42 @@ fn vecino(m: [f64; 2], refe: &[[f32; 2]]) -> (usize, f64) {
 }
 
 /// Transformación que lleva las estrellas `pts` sobre las de referencia. Devuelve (trans, emparejadas, error medio).
+///
+/// Prueba la imagen derecha y girada 90°, 180° y 270°: con una montura ecuatorial, las tomas de después del
+/// giro de meridiano salen dadas la vuelta (180°), y una cámara se puede montar de lado. Se queda con la que
+/// empareja más estrellas.
 pub fn emparejar(refe: &[[f32; 2]], pts: &[[f32; 2]]) -> Option<(Trans, usize, f64)> {
     if refe.len() < 6 || pts.len() < 6 {
         return None;
     }
+    let mut mejor: Option<(Trans, usize, f64)> = None;
+    for (c, s) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+        if let Some(r) = emparejar_girada(refe, pts, c, s) {
+            if mejor.as_ref().map_or(true, |m| r.1 > m.1) {
+                mejor = Some(r);
+            }
+        }
+    }
+    mejor
+}
+
+/// Centro del rectángulo que encierra los puntos (≈ el centro de la imagen).
+fn centro(pts: &[[f32; 2]]) -> [f64; 2] {
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for p in pts {
+        x0 = x0.min(p[0] as f64);
+        y0 = y0.min(p[1] as f64);
+        x1 = x1.max(p[0] as f64);
+        y1 = y1.max(p[1] as f64);
+    }
+    [(x0 + x1) / 2.0, (y0 + y1) / 2.0]
+}
+
+/// Como `emparejar`, partiendo de un giro de partida (coseno `c`, seno `s`) alrededor del centro de la imagen.
+fn emparejar_girada(refe: &[[f32; 2]], pts: &[[f32; 2]], c: f64, s: f64) -> Option<(Trans, usize, f64)> {
+    // el giro de partida, alrededor del centro: así lo que queda por votar es un desplazamiento pequeño
+    let k = centro(pts);
+    let g = Trans { a: c, b: s, tx: k[0] - (c * k[0] - s * k[1]), ty: k[1] - (s * k[0] + c * k[1]) };
     // 1) votación del desplazamiento con las 80 más brillantes de cada lado
     let (na, nb) = (refe.len().min(80), pts.len().min(80));
     let (lim, paso) = (800.0f32, 4.0f32);
@@ -123,7 +155,8 @@ pub fn emparejar(refe: &[[f32; 2]], pts: &[[f32; 2]]) -> Option<(Trans, usize, f
     let mut hist = vec![0u32; nbin * nbin];
     for a in &refe[..na] {
         for b in &pts[..nb] {
-            let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
+            let m = g.aplicar(*b);
+            let (dx, dy) = (a[0] - m[0] as f32, a[1] - m[1] as f32);
             if dx.abs() < lim && dy.abs() < lim {
                 let i = ((dx + lim) / paso) as usize;
                 let j = ((dy + lim) / paso) as usize;
@@ -134,9 +167,9 @@ pub fn emparejar(refe: &[[f32; 2]], pts: &[[f32; 2]]) -> Option<(Trans, usize, f
         }
     }
     let (imax, _) = hist.iter().enumerate().max_by_key(|(_, v)| **v)?;
-    let tx = (imax % nbin) as f64 * paso as f64 - lim as f64 + paso as f64 / 2.0;
-    let ty = (imax / nbin) as f64 * paso as f64 - lim as f64 + paso as f64 / 2.0;
-    let mut t = Trans { a: 1.0, b: 0.0, tx, ty };
+    let dx = (imax % nbin) as f64 * paso as f64 - lim as f64 + paso as f64 / 2.0;
+    let dy = (imax / nbin) as f64 * paso as f64 - lim as f64 + paso as f64 / 2.0;
+    let mut t = Trans { a: g.a, b: g.b, tx: g.tx + dx, ty: g.ty + dy };
     // 2) emparejar por cercanía cada vez más estricta y ajustar
     for tol in [20.0, 6.0, 2.0] {
         let mut p = Vec::new();
@@ -218,4 +251,58 @@ pub fn deformar(img: &Imagen, t: &Trans) -> Imagen {
         }
     });
     out
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    /// Estrellas al azar en una imagen de 1080 × 1920, siempre las mismas.
+    fn campo() -> Vec<[f32; 2]> {
+        let mut semilla: u64 = 12345;
+        let mut azar = || {
+            semilla ^= semilla << 13;
+            semilla ^= semilla >> 7;
+            semilla ^= semilla << 17;
+            (semilla % 1_000_000) as f32 / 1_000_000.0
+        };
+        (0..200).map(|_| [20.0 + azar() * 1040.0, 20.0 + azar() * 1880.0]).collect()
+    }
+
+    /// La misma imagen girada `grados` alrededor de su centro y movida (dx, dy); se queda lo que cae dentro.
+    fn girada(refe: &[[f32; 2]], grados: f64, dx: f64, dy: f64) -> Vec<[f32; 2]> {
+        let (s, c) = grados.to_radians().sin_cos();
+        let (cx, cy) = (540.0, 960.0);
+        refe.iter()
+            .map(|p| {
+                let (x, y) = (p[0] as f64 - cx, p[1] as f64 - cy);
+                [(c * x - s * y + cx + dx) as f32, (s * x + c * y + cy + dy) as f32]
+            })
+            .filter(|p| p[0] >= 0.0 && p[0] < 1080.0 && p[1] >= 0.0 && p[1] < 1920.0)
+            .collect()
+    }
+
+    fn comprobar(grados: f64, dx: f64, dy: f64) {
+        let refe = campo();
+        let pts = girada(&refe, grados, dx, dy);
+        let (t, n, err) = emparejar(&refe, &pts).expect("no se pudo alinear");
+        assert!(n >= 100, "solo {n} estrellas emparejadas");
+        assert!(err < 0.1, "error {err}");
+        // el giro que lleva la imagen sobre la referencia es el contrario
+        let giro = (t.giro_grados() + grados + 540.0) % 360.0 - 180.0;
+        assert!(giro.abs() < 0.1, "giro {} para una imagen girada {grados}°", t.giro_grados());
+    }
+
+    #[test]
+    fn derecha() {
+        comprobar(0.0, 12.0, -7.0);
+        comprobar(1.5, -30.0, 25.0);
+    }
+
+    #[test]
+    fn giro_de_meridiano() {
+        comprobar(180.0, 0.0, 0.0);
+        comprobar(180.0, 15.0, -40.0);
+        comprobar(178.5, -20.0, 10.0);
+    }
 }
