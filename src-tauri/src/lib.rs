@@ -468,16 +468,24 @@ fn hacer_paso(app: &AppHandle, s: &mut Sesion, paso: usize, p: &Value, entrada: 
     })
 }
 
-/// El Estirado con los valores de su paso, cuando se pasa a uno de después sin haberlo hecho.
-fn estirar_solo(app: &AppHandle, ss: &mut Sesion, params: Option<&Value>, parar: &AtomicBool) -> Result<(), String> {
+/// Los pasos de después del Estirado parten de él con lo que marcan sus mandos ahora: si se lo han saltado, o si sus
+/// mandos se han movido desde que se hizo, se (re)hace solo y lo de después se vuelve a calcular. true si se ha hecho.
+fn estirado_al_dia(app: &AppHandle, ss: &mut Sesion, paso: usize, params: Option<&Value>, parar: &AtomicBool) -> Result<bool, String> {
+    if paso <= LINEALES {
+        return Ok(false);
+    }
+    let p = params.cloned().unwrap_or_else(|| if ss.params[LINEALES].is_null() { json!({}) } else { ss.params[LINEALES].clone() });
+    if ss.hechos[LINEALES].is_some() && ss.params[LINEALES] == p {
+        return Ok(false);
+    }
     let entrada = ss.entrada(LINEALES).cloned().ok_or("Primero apila o abre una imagen.")?;
     let est = procesar::estadisticas(&entrada);
+    ss.limpiar_desde(LINEALES);
     ss.estad[LINEALES] = Some(est);
-    let p = params.cloned().unwrap_or(json!({}));
     let res = hacer_paso(app, ss, LINEALES, &p, &entrada, est, 1.0, false, parar)?;
     ss.params[LINEALES] = p;
     ss.hechos[LINEALES] = Some(res);
-    Ok(())
+    Ok(true)
 }
 
 #[tauri::command]
@@ -487,10 +495,7 @@ async fn aplicar(app: AppHandle, st: tauri::State<'_, Estado>, paso: usize, para
     parar.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
         let mut ss = s.lock().unwrap();
-        // se han saltado pasos: el Estirado sí hace falta para los de después, así que se hace solo
-        if paso > LINEALES && ss.hechos[LINEALES].is_none() {
-            estirar_solo(&app, &mut ss, estirado.as_ref(), &parar)?;
-        }
+        let reestirado = estirado_al_dia(&app, &mut ss, paso, estirado.as_ref(), &parar)?;
         let entrada = ss.entrada(paso).cloned().ok_or("Primero apila o abre una imagen.")?;
         let est = match ss.estad[paso] {
             Some(e) => e,
@@ -504,7 +509,8 @@ async fn aplicar(app: AppHandle, st: tauri::State<'_, Estado>, paso: usize, para
         let res = hacer_paso(&app, &mut ss, paso, &params, &entrada, est, 1.0, false, &parar)?;
         ss.limpiar_desde(paso + 1);
         let lineal = ss.lineal(paso);
-        let v = vista(&res, lineal, if lineal { Some(procesar::estadisticas(&res)) } else { None })?;
+        let mut v = vista(&res, lineal, if lineal { Some(procesar::estadisticas(&res)) } else { None })?;
+        v["reestirado"] = json!(reestirado);
         ss.hechos[paso] = Some(res);
         avisar(&app, "", 1, 1);
         Ok(v)
@@ -519,10 +525,7 @@ async fn previa(app: AppHandle, st: tauri::State<'_, Estado>, paso: usize, param
     let parar = st.parar.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut ss = s.lock().unwrap();
-        // se han saltado pasos: el Estirado sí hace falta para los de después, así que se hace solo
-        if paso > LINEALES && ss.hechos[LINEALES].is_none() {
-            estirar_solo(&app, &mut ss, estirado.as_ref(), &parar)?;
-        }
+        let reestirado = estirado_al_dia(&app, &mut ss, paso, estirado.as_ref(), &parar)?;
         let entrada = ss.entrada(paso).cloned().ok_or("Primero apila o abre una imagen.")?;
         if ss.estad[paso].is_none() {
             ss.estad[paso] = Some(procesar::estadisticas(&entrada));
@@ -536,7 +539,7 @@ async fn previa(app: AppHandle, st: tauri::State<'_, Estado>, paso: usize, param
         let est = ss.estad[paso].unwrap();
         let res = hacer_paso(&app, &mut ss, paso, &params, &red, est, f as f32, true, &parar)?;
         let out = if ss.lineal(paso) { procesar::vista_automatica(&res, procesar::estadisticas(&res)) } else { res };
-        Ok(json!({ "imagen": jpeg(&out, 88)?, "ancho": entrada.w, "alto": entrada.h }))
+        Ok(json!({ "imagen": jpeg(&out, 88)?, "ancho": entrada.w, "alto": entrada.h, "reestirado": reestirado }))
     })
     .await
     .map_err(|e| e.to_string())?

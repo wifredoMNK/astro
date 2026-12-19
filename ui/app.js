@@ -615,6 +615,7 @@ function previaPronto() {
     try {
       const v = await invoke("previa", { paso: actual, params: P[PASOS[actual].id], estirado: P.estirar });
       if (n === previaN && !ocupado) { mostrar(v); vistaEsPrevia = true; }
+      if (v.reestirado) { await refrescar(); pintar(); } // el Estirado se ha hecho solo: su ✓ y lo de después
     } catch (e) { /* se verá al aplicar */ }
   }, 90);
 }
